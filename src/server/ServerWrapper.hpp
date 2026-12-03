@@ -10,11 +10,12 @@
 #include "../Engine.hpp"
 #include "httplib.h"
 
-// The media server renderers (Chromecast, AirPlay, later DLNA) fetch streams
-// and covers from. GET-only, no control routes: the apps drive the engine
+// The media server renderers (Chromecast, AirPlay, DLNA) fetch streams and
+// covers from. GET-only, no control routes: the apps drive the engine
 // in-process, and remote control goes through the paired peer channel.
 // /remote/<peerId>/... forwards to a paired peer's server (see
-// remote/forwarding/RemoteLinkHandler.hpp).
+// remote/forwarding/RemoteLinkHandler.hpp). The one exception is /dlna/,
+// whose UPnP control is POSTed by TVs (see SetDlnaHandler).
 class ServerWrapper
 {
 public:
@@ -31,6 +32,11 @@ public:
     // nothing changes. On another address: closes that listener first.
     // Returns "http://<ip>:<port>", or std::nullopt when it can't bind.
     std::optional<std::string> Listen(const std::string &ip);
+
+    // Handles GET and POST under /dlna/ (the DLNA media server, see
+    // dlna/server/DlnaMediaServer.hpp); set before the first Listen.
+    // Without one, those routes answer 404.
+    void SetDlnaHandler(RemoteHandler handler);
 
     // Stops listening and waits for the accept loop to end. No-op when not
     // listening.
@@ -51,6 +57,7 @@ private:
     void setupStreamRoutes();
     void setupCoverRoute();
     void setupRemoteRoute();
+    void setupDlnaRoutes();
 
     // Binds m_server and starts its accept loop. Called with m_mutex held.
     bool startListeningLocked(const std::string &ip, int port);
@@ -62,4 +69,5 @@ private:
     int m_port = 0;
     std::string m_ip;
     RemoteHandler m_remoteHandler;
+    RemoteHandler m_dlnaHandler;
 };

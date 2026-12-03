@@ -27,13 +27,11 @@ std::vector<std::string> FFmpegArgumentFormatter::Format(
     // 3. Выходной формат и настройки (DASH/HLS)
     const double fps = request.tracks.videoTrack ? request.tracks.videoTrack->fps : 0.0;
 
-    if (request.profile.playlist == PlaylistType::HLS)
+    switch (request.profile.playlist)
     {
-        AppendVector(command, BuildHlsOptions(fps, request.profile));
-    }
-    else
-    {
-        AppendVector(command, BuildDashOptions(fps, request.profile));
+        case PlaylistType::HLS: AppendVector(command, BuildHlsOptions(fps, request.profile)); break;
+        case PlaylistType::Progressive: AppendVector(command, BuildProgressiveOptions(fps, request.profile)); break;
+        case PlaylistType::DASH: AppendVector(command, BuildDashOptions(fps, request.profile)); break;
     }
 
     return command;
@@ -305,4 +303,24 @@ std::vector<std::string> FFmpegArgumentFormatter::BuildHlsOptions(
     return {"-g", gopStr, "-keyint_min", gopStr, "-sc_threshold", "0", "-f", "hls",
         "-hls_time", std::to_string(segmentDuration), "-hls_playlist_type", "event",
         "-hls_segment_type", "fmp4", "-hls_flags", "independent_segments", manifestName};
+}
+
+std::vector<std::string> FFmpegArgumentFormatter::BuildProgressiveOptions(
+    double fps, const StreamProfile& profile)
+{
+    // Same keyframe-on-segment-boundary reasoning as BuildDashOptions: the
+    // server starts a seek at a segment, so each must begin on a keyframe.
+    const int segmentDuration = profile.segmentDurationSec > 0 ? profile.segmentDurationSec : 2;
+
+    const int gop = fps > 0.0 ? std::lround(fps * segmentDuration) : 48;
+    const std::string gopStr = std::to_string(gop);
+
+    // MPEG-TS segments, which join end to end into the one stream a DLNA
+    // TV plays (see server/ProgressiveStream.hpp). The playlist is only
+    // read by the server, to know which segments are complete and where
+    // each starts.
+    return {"-g", gopStr, "-keyint_min", gopStr, "-sc_threshold", "0", "-f", "hls",
+        "-hls_time", std::to_string(segmentDuration), "-hls_playlist_type", "event",
+        "-hls_segment_type", "mpegts", "-hls_flags", "independent_segments",
+        "-hls_segment_filename", StreamOutputLayout::kProgressiveSegmentPattern, kHlsMediaPlaylistName};
 }

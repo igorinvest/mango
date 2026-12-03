@@ -36,7 +36,8 @@ std::string VideoEncoderSummary(const FFmpegInstall& install)
 
 const std::vector<ConversionOption>& ConversionOptions::For(PlaylistType playlist) const
 {
-    return playlist == PlaylistType::HLS ? hls : dash;
+    // Progressive is written by the HLS muxer, so HLS's checks cover it.
+    return playlist == PlaylistType::DASH ? dash : hls;
 }
 
 FFmpegStartupProbe& FFmpegStartupProbe::Get()

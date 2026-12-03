@@ -8,6 +8,20 @@
 namespace mango
 {
 
+// One of a client's devices this device's library can be pushed to (see
+// docs/scope/peer-push-scope.md): id "local" (its own player) or
+// "chromecast:<id>"; kind "local" or "chromecast"; tv: it's the Mango TV
+// app.
+struct RemoteReceiverTarget
+{
+    std::string id;
+    std::string kind;
+    std::string name;
+    bool tv = false;
+
+    bool operator==(const RemoteReceiverTarget&) const = default;
+};
+
 // One paired device in RemoteState's clients (it plays this device's
 // library on its TV) or sources (this device plays its library). The same
 // device can be in both, with a link of its own in each. link:
@@ -29,6 +43,15 @@ struct RemotePeerState
     // fetched yet), "loading", "ready" or "failed"; libraryCount its videos.
     std::string library = "none";
     int libraryCount = 0;
+
+    // Sources only: this source may play videos on this device's TVs and
+    // player (see RemoteStreaming::SetPushAllowed).
+    bool pushAllowed = false;
+
+    // Clients only: the devices of the client this one may push its
+    // library's videos to, while its link is up. Empty when it doesn't
+    // allow it, or runs an older Mango.
+    std::vector<RemoteReceiverTarget> receiverTargets;
 };
 
 // A pairing in progress. The host's stage: "idle", "opening",
@@ -42,12 +65,48 @@ struct RemotePairingState
     std::int64_t expiresAtUnixSeconds = 0;
 };
 
+// A Mango seen on this network (RemoteState's nearby), while remote
+// streaming is on. name is "" unless it announces one: only while "Nearby
+// devices" is open on some device. kind: "mac", "pc", "linux" or "tv";
+// role: "source,client" for a desktop, "tv" for the TV app. paired: ""
+// (not yet), "client" (it plays this device's library), "source" (this
+// device plays its library) or "both". pairingOpen: its Nearby devices is
+// open, so it takes a pairing request.
+struct RemoteNearbyDevice
+{
+    std::string deviceId;
+    std::string name;
+    std::string kind;
+    std::string role;
+    std::string paired;
+    bool pairingOpen = false;
+};
+
+// A pairing on the network (see docs/scope/local-pairing-scope.md,
+// section 3). stage: "idle", "waiting" (the keys are being exchanged),
+// "comparing" (show code with Pair and Cancel), "waitingForOther" (this
+// side pressed Pair), "paired" or "failed" (error: "cancelled",
+// "peerCancelled", "badCommitment", "badKey", "unexpected", "timeout",
+// "unreachable", "busy"). isHost: this device's library is the one shared.
+// startedHere: this device picked the other (false: the other asked).
+struct RemoteLanPairingState
+{
+    std::string stage = "idle";
+    std::string peerId;
+    std::string peerName;
+    std::string code;
+    bool isHost = false;
+    bool startedHere = false;
+    std::string error;
+};
+
 // The latest message for the user (see "Notices" in
 // docs/scope/hybrid_streaming_architecture.md). noticeId increases with each, so
 // an app shows each one once. Codes: "paired" (peer), "pairingFailed"
-// (reason), "peerConnectionFailed" (peer), "settingsNotApplied" (peer,
+// (reason; on the network also "lanCancelled": the codes didn't match or
+// pairing was cancelled, and "lanUnreachable"), "settingsNotApplied" (peer,
 // items), "remoteStreamStarted" (peer, file), "streamStoppedByPeer" (peer,
-// file). peer is the peer's name; items are
+// file), "pushStarted" and "pushRefused" (peer, file, device). peer is the peer's name; items are
 // codecs ("hevc"), presets ("4k") or field names the peer's older Mango
 // didn't take.
 struct RemoteNotice
@@ -58,6 +117,8 @@ struct RemoteNotice
     std::string reason;
     std::string file;
     std::vector<std::string> items;
+    // "pushStarted", "pushRefused": the device it was for.
+    std::string device;
 };
 
 // Everything RemoteStreaming::GetStateJson returns. signaling: "off",
@@ -84,6 +145,12 @@ struct RemoteState
     std::vector<RemotePeerState> clients;
     std::vector<RemotePeerState> sources;
     RemoteNotice notice;
+
+    // Pairing on the network: nearbyOpen while this device's Nearby
+    // devices list is open (RemoteStreaming::OpenNearbyPairing).
+    bool nearbyOpen = false;
+    std::vector<RemoteNearbyDevice> nearby;
+    RemoteLanPairingState lanPairing;
 };
 
 }  // namespace mango

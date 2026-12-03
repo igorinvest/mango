@@ -28,11 +28,11 @@ std::string NewSessionId() { return Crypto::Base64UrlEncode(Crypto::RandomBytes(
 }  // namespace
 
 PeerConnections::PeerConnections(Mode mode, SessionThread& thread, const DeviceIdentity& identity,
-    const PeerStore& peers, SignalingClient& signaling, Callbacks callbacks)
+    const PeerStore& peers, SignalPath& path, Callbacks callbacks)
     : m_mode(mode),
       m_thread(thread),
       m_peers(peers),
-      m_signaling(signaling),
+      m_path(path),
       m_callbacks(std::move(callbacks)),
       m_context{.thread = thread,
           .identity = identity,
@@ -67,6 +67,18 @@ void PeerConnections::OnSignalingReady()
     {
         Connect(peer.deviceId);
     }
+}
+
+void PeerConnections::OnPeerNearby(const std::string& peerId)
+{
+    const auto link = FindLink(peerId);
+    if (m_mode != Mode::Offer || !m_peers.Find(peerId) || (link && link->GetState() == PeerLink::State::Ready))
+    {
+        return;
+    }
+    // A link still connecting through the service is replaced.
+    CloseLink(peerId);
+    Connect(peerId);
 }
 
 bool PeerConnections::Connect(const std::string& peerId)
@@ -276,7 +288,11 @@ std::vector<RemotePeerState> PeerConnections::PeerStates() const
             .pairedAtUnixSeconds = peer.pairedAtUnixSeconds,
             .link = status.link,
             .peerAppVersion = status.peerAppVersion,
-            .pingMs = status.pingMs});
+            .pingMs = status.pingMs,
+            .library = "none",
+            .libraryCount = 0,
+            .pushAllowed = peer.allowPush,
+            .receiverTargets = {}});
     }
     return states;
 }
@@ -284,7 +300,7 @@ std::vector<RemotePeerState> PeerConnections::PeerStates() const
 void PeerConnections::Offer(const PairedPeer& peer)
 {
     CloseLink(peer.deviceId);
-    auto link = PeerLink::Create(m_context, peer, true, NewSessionId());
+    auto link = PeerLink::Create(m_context, peer, true, NewSessionId(), m_path.IsLocal(peer.deviceId));
     m_links[peer.deviceId] = link;
     link->Start();
     m_callbacks.onChanged();
@@ -294,7 +310,7 @@ void PeerConnections::Answer(const PairedPeer& peer, const SdpPayload& offer)
 {
     // A new offer replaces whatever link there was: the peer restarted.
     CloseLink(peer.deviceId);
-    auto link = PeerLink::Create(m_context, peer, false, offer.sessionId);
+    auto link = PeerLink::Create(m_context, peer, false, offer.sessionId, m_path.IsLocal(peer.deviceId));
     m_links[peer.deviceId] = link;
     link->Start();
     link->HandleSdp(offer);
@@ -303,12 +319,15 @@ void PeerConnections::Answer(const PairedPeer& peer, const SdpPayload& offer)
 
 void PeerConnections::SendSdp(const SdpPayload& payload)
 {
-    const auto requestId = m_signaling.NextRequestId();
-    const signaling::SignalOut signal{
-        .to = payload.to, .payload = {signaling::Write(payload)}, .requestId = requestId};
-    if (!m_signaling.Send(signaling::Write(signal)))
+    const auto requestId = m_path.Send(payload.to, signaling::Write(payload));
+    if (!requestId)
     {
         Log::Warning(LogCategory::Remote, "can't send the {}: signaling isn't connected", payload.kind);
+        return;
+    }
+    // Local signaling has no "offline" error: the link's timeout covers it.
+    if (requestId->empty())
+    {
         return;
     }
 
@@ -316,7 +335,7 @@ void PeerConnections::SendSdp(const SdpPayload& payload)
     {
         m_signalTargets.erase(m_signalTargets.begin());
     }
-    m_signalTargets[requestId] = payload.to;
+    m_signalTargets[*requestId] = payload.to;
 }
 
 void PeerConnections::OnLinkChanged(const std::string& peerId)
@@ -332,7 +351,7 @@ void PeerConnections::OnLinkChanged(const std::string& peerId)
     if (state == PeerLink::State::Ready)
     {
         retry.backoff = kFirstBackoff;
-        retry.failureNoticed = false;
+        retry.failureLogged = false;
         retry.lastLink = "disconnected";
         if (m_up.insert(peerId).second && m_callbacks.onLinkUp)
         {
@@ -375,13 +394,14 @@ void PeerConnections::OnLinkFinished(const std::string& peerId, PeerLink::State 
     m_callbacks.onChanged();
 }
 
-// Shown once per run of failures, not at every retry.
+// Logged once per run of failures, not at every retry. No notice: the
+// retries go on by themselves, and the peer's status shows the link.
 void PeerConnections::NoteFailure(const std::string& peerId, Retry& retry)
 {
-    if (!retry.failureNoticed)
+    if (!retry.failureLogged)
     {
-        retry.failureNoticed = true;
-        m_callbacks.onNotice("peerConnectionFailed", peerId);
+        retry.failureLogged = true;
+        Log::Warning(LogCategory::Remote, "can't reach {} directly; retrying", peerId.substr(0, 8));
     }
 }
 
@@ -397,7 +417,7 @@ void PeerConnections::ScheduleRetry(const std::string& peerId)
     retry.timer = m_thread.PostAfter(retry.backoff, [this, peerId] {
         auto& current = m_retries[peerId];
         current.timer = 0;
-        if (current.wanted && m_signaling.GetState() == SignalingClient::State::Ready)
+        if (current.wanted && m_path.CanReach(peerId))
         {
             Connect(peerId);
         }

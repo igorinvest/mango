@@ -58,6 +58,7 @@ class RemoteSource
    private:
     void Initiate(const std::string& peerId, const InitiateRequest& request);
     [[nodiscard]] InitiateResult Start(RemoteHost& host, const InitiateRequest& request);
+    static void OfferDirect(RemoteHost& host, const StreamInitiation& initiation, InitiateResult& result);
     void OnStarted(const std::string& peerId, const std::string& fastHash, const std::string& previous,
         const InitiateResult& result);
     void NoticeStarted(const std::string& peerId, const std::string& fastHash, const std::string& previous);

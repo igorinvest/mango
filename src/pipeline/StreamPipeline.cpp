@@ -130,7 +130,7 @@ bool StreamPipeline::CanReuseCurrentStream(
            fileRecord.fastHash == currentFile->fastHash && manager.GetCurrentTarget() == target &&
            TrackIndex(currentTracks->audioTrack) == TrackIndex(trackList.audioTrack) &&
            TrackIndex(currentTracks->videoTrack) == TrackIndex(trackList.videoTrack) &&
-           (target.profile.sidecarSubtitles ||
+           (!target.profile.MuxesSubtitles() ||
                TrackIndex(currentTracks->subtitleTrack) == TrackIndex(trackList.subtitleTrack));
 }
 

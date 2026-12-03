@@ -1,11 +1,13 @@
 #include "EngineOwner.hpp"
 
+#include <chrono>
 #include <format>
 #include <future>
 #include <print>
 #include <string>
 #include <vector>
 
+#include "commands/SettingsCommands.hpp"
 #include "console/ConsoleText.hpp"
 #include "media/VideoEncoderOption.hpp"
 
@@ -22,6 +24,9 @@ namespace mango::cli
 namespace
 {
 
+// The session reads its settings just after it starts.
+constexpr auto kSettingsWait = std::chrono::seconds(2);
+
 // By default the port opens only while something streams; `play` and
 // `stream` print the address then.
 void PrintBanner(const mango::Engine& engine)
@@ -35,14 +40,15 @@ void PrintBanner(const mango::Engine& engine)
         const auto status = engine.GetStatus();
         std::println("Mango media server: http://{}:{}", status.ip, status.port);
     }
-    std::println("Type help for commands.");
 }
 
 // The "conversion" list of Engine::GetSupportedFormatsJson, one line.
 void PrintConversionOptions(const mango::Engine& engine, PlaylistType playlist)
 {
     const auto list = ParseJson<ConversionList>(engine.GetSupportedFormatsJson(playlist));
-    const auto* protocol = playlist == PlaylistType::HLS ? "AirPlay (HLS)" : "Chromecast (DASH)";
+    const auto* protocol = playlist == PlaylistType::HLS ? "AirPlay (HLS)"
+                           : playlist == PlaylistType::Progressive ? "DLNA (MPEG-TS)"
+                                                                   : "Chromecast (DASH)";
     if (!list || list->conversion.empty())
     {
         std::println("{} conversion: no working video encoder", protocol);
@@ -84,7 +90,7 @@ std::thread PrintMediaToolsWhenReady(const mango::Engine& engine)
 
 EngineOwner::EngineOwner(Output& events)
     : m_watcher(m_engine.GetSession(), events),
-      m_remote(m_engine.GetRemote()),
+      m_remote(m_engine.GetRemote(), events),
       m_context(m_engine, m_watcher, m_remote, events),
       m_console(m_context)
 {
@@ -103,7 +109,19 @@ void EngineOwner::Start()
 {
     m_engine.Start();
     PrintBanner(m_engine);
+    PrintStartupSettings();
     m_toolsReport = PrintMediaToolsWhenReady(m_engine);
+}
+
+// To the process's own output (the terminal, or the service's journal),
+// like the banner.
+void EngineOwner::PrintStartupSettings()
+{
+    (void)m_engine.GetSession().WaitUntilStarted(kSettingsWait);
+    StdoutOutput out;
+    out.Print("Settings in {} (`set` changes them):", m_engine.GetSettingsFolder());
+    PrintSettings(m_context, out);
+    out.Print("Type help for commands.");
 }
 
 void EngineOwner::Stop()

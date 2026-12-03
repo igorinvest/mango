@@ -19,6 +19,10 @@ struct PairedPeer
     std::string publicKey;
     std::string name;
     std::int64_t pairedAtUnixSeconds = 0;
+    // Sources only: this source may play videos on this device's TVs and
+    // player (see docs/scope/peer-push-scope.md, section 4). Off by
+    // default on a desktop.
+    bool allowPush = false;
 };
 
 // One list of paired devices in a JSON file: the host module's clients
@@ -62,5 +66,5 @@ struct glz::meta<mango::remote::PairedPeer>
 {
     using T = mango::remote::PairedPeer;
     static constexpr auto value = object("deviceId", &T::deviceId, "publicKey", &T::publicKey, "name", &T::name,
-        "pairedAtUnixSeconds", &T::pairedAtUnixSeconds);
+        "pairedAtUnixSeconds", &T::pairedAtUnixSeconds, "allowPush", &T::allowPush);
 };

@@ -2,13 +2,12 @@
 
 A lightweight native app for macOS and Windows that turns your computer into a Chromecast/AirPlay
 streaming server for your local video library. Pick a video file in the app, and Mango serves it
-(transcoding on the fly when needed) to any Chromecast device on your network. Pair two Mangos and
-each can play the other's library on its own TV, even over the internet: see
-[Remote streaming](#remote-streaming).
+(transcoding on the fly when needed) to any Chromecast device on your network. TVs with DLNA but no
+Chromecast work too: see [DLNA TVs](#dlna-tvs). Pair two Mangos and each can play the other's
+library on its own TV, even over the internet: see [Remote streaming](#remote-streaming).
 
 On Linux, Mango runs headless, as a console server or a systemd service: see [LINUX.md](LINUX.md).
 
-<img width="1165" height="788" alt="MacOS screenshot new" src="https://github.com/user-attachments/assets/92a4bdf0-e78a-4c0c-b694-80a62f65ad7f" />
 <img width="512" height="336" alt="Windows screenshot" src="https://github.com/user-attachments/assets/29a60d9f-9390-4df5-9b1e-6f8127dfc4ca" />
 <img width="526" height="382" alt="MacOS screenshot" src="https://github.com/user-attachments/assets/7e9eea11-d413-4c2e-89ef-e05f611930eb" />
 
@@ -85,12 +84,14 @@ from the release, then:
 **macOS**
 
 - macOS 15.7 or later
-- A Chromecast (or other Google Cast-compatible) device on the **same Wi-Fi network** as your Mac
+- A Chromecast (or other Google Cast-compatible) device or a DLNA TV on the **same Wi-Fi network**
+  as your Mac
 
 **Windows**
 
 - Windows 10 version 1809 (build 17763) or later
-- A Chromecast (or other Google Cast-compatible) device on the **same Wi-Fi network** as your PC
+- A Chromecast (or other Google Cast-compatible) device or a DLNA TV on the **same Wi-Fi network**
+  as your PC
 
 **Linux** (headless, no desktop app)
 
@@ -99,7 +100,7 @@ from the release, then:
 ## Usage
 
 1. Launch **Mango Streaming Server** — it starts the local server automatically, and the sidebar
-   shows your Chromecast (and, on macOS, AirPlay) devices as they're discovered on the network.
+   shows your Chromecast and DLNA TVs (and, on macOS, AirPlay) as they're discovered on the network.
 2. Click **+** in the Media Library toolbar and pick a video file. Mango reads its media info and
    adds it to your library — no separate web page to visit. Or click **Add Folder** to add a whole
    folder: Mango scans it in the background and adds every video it finds, including those in
@@ -193,6 +194,33 @@ the bar shows **Up next** with a **Next** button to skip ahead by hand.
   default). With it off, Up next and Next are hidden too.
 - The Mango app has to stay open for the next video to start.
 
+## DLNA TVs
+
+Many TVs without Chromecast or AirPlay (Samsung, LG, Sony, Panasonic and others) have DLNA. Mango
+works with them in two ways, kept deliberately simple: a TV either plays the stream or it doesn't.
+
+- **Play to a DLNA TV:** DLNA TVs show up in the sidebar next to the Chromecasts, labeled
+  **DLNA**. Pick one and click **Play**, like with a Chromecast. Play, pause, seek, stop and
+  **Play next video in folder** work the same way. On Linux, `devices` lists them.
+- **Browse Mango from the TV:** turn on **Settings → General → Share library with TVs (DLNA)**
+  (`set dlna on` in the Linux console). Mango then shows up in the TV's own media app as
+  **Mango on <your computer>**, with your folders and videos, and you pick what to play on the
+  TV. It's off by default; while it's on, the server stays reachable on your network.
+
+**Limits:**
+
+- No subtitles. The audio is your preferred language's track.
+- Seeking from Mango restarts the stream at the new position, with a short black screen.
+- Videos started from the TV always start from the beginning, don't show in Mango's Now Playing
+  bar and don't update your resume positions.
+- One video at a time: starting one on the TV stops whatever else Mango is streaming.
+- Paired Mangos' libraries aren't shared with the TV.
+- Video the TV can't take as-is is converted to H.264 up to 1080p, with AAC or AC-3 audio. There's
+  no Supported Formats tab for DLNA: the `progressive` profile in
+  [`stream-profiles.json`](CONFIGURATION.md#stream-profilesjson-what-your-tv-can-play-without-conversion)
+  is the only place to change it.
+- DLNA support differs a lot between TV models, so some TVs won't play Mango's stream.
+
 ## Remote streaming
 
 Remote streaming lets two Mangos use each other's libraries, on the same network or over the
@@ -269,115 +297,36 @@ play.
 show. **Advanced** turns on debug logging (from the next launch) and opens the logs and
 settings folders.
 
-For finer control, Mango keeps its configuration in JSON files that you can edit by hand.
-`stream-profiles.json` and `encoding-defaults.json` are read every time a video starts, so edits
-to them apply to the next video without a restart. `settings.json` is only read at startup: quit
-Mango before editing it, since changing a setting in the app rewrites it and would undo your
-edits.
+For finer control (bitrates, the formats each protocol copies, and settings that aren't in the
+app), Mango keeps its configuration in JSON files you can edit by hand: see
+[CONFIGURATION.md](CONFIGURATION.md). Settings → Advanced → **Open Settings Folder** opens them.
 
-**Where the files are**
+## Limitations
 
-- **macOS:** `~/Library/Containers/<Mango's container>/Data/Library/Application Support/Mango/`.
-  In Finder, the container folder is listed as **Mango Streaming Server**.
-- **Windows (Microsoft Store or `.msix`):**
-  `%LOCALAPPDATA%\Packages\<Mango's package>\LocalCache\Roaming\Mango\`. The package folder
-  is the one whose name contains `MangoStreamingServer`.
-- **Linux:** `~/.local/share/Mango/` (or `$XDG_DATA_HOME/Mango/`).
+- **One video at a time.** Mango converts and streams a single video at a time. Starting another
+  one stops the video that's playing, without asking, whoever starts it: you in the app, a
+  paired Mango playing your library, or a TV browsing it over DLNA. Two TVs can't play different
+  videos at the same time.
+- **Paired Mangos share that one stream.** When a client plays your library, your computer does
+  the conversion, so it stops whatever your own TV is playing from Mango, and the other way
+  round.
+- **Only the current video is kept.** The converted video is written to disk while it plays (in
+  the logs folder, next to the settings) and deleted when another video starts. Playing the
+  earlier video again converts it again. A long conversion can take several gigabytes.
+- **Same network.** Chromecast and DLNA TVs are found only on the computer's own network: not
+  from a guest network, another VLAN or subnet, or a Wi-Fi with client isolation. To play from
+  elsewhere, use [Remote streaming](#remote-streaming).
+- **Mango has to keep running.** Playback stops if Mango quits or the computer shuts down or goes
+  to sleep. Playing the next video in a folder also needs Mango running.
+- **Converted video is H.264.** A video your TV can't play as-is (HEVC, VP9 and so on, when they
+  aren't ticked in Supported Formats) is converted to H.264. Audio it can't play is converted to
+  AAC.
+- **No image-based subtitles.** Blu-ray PGS, DVD and DVB subtitles can't be shown.
+- **Platforms.** The macOS app runs on Apple silicon Macs only. Windows and Linux builds are for
+  x64; there's no ARM build yet.
 
-Settings → Advanced → **Open Settings Folder** opens it.
-
-If a file is missing, Mango recreates it with the defaults. To undo your changes, delete the
-file (or use **Restore Defaults** in Supported Formats). Keep the JSON valid and the key names
-exact: if Mango can't read `stream-profiles.json` or `encoding-defaults.json` (because of a
-syntax error, a misspelled key or an unknown key), it renames it to
-`stream-profiles.json.invalid` (or `encoding-defaults.json.invalid`), so your edits aren't lost,
-and writes the defaults in its place. The same goes for `device-profiles.json`. Mango shows a
-warning when it does this.
-
-**`encoding-defaults.json`: quality of converted videos**
-
-These settings only apply to tracks Mango has to convert. Tracks it copies keep their
-original quality.
-
-```json
-{
-  "presets": {
-    "720p":  {"maxWidth": 1280, "maxHeight": 720,  "videoBitrate": "3000k",  "audioBitrate": "192k"},
-    "1080p": {"maxWidth": 1920, "maxHeight": 1080, "videoBitrate": "6000k",  "audioBitrate": "256k"},
-    "4k":    {"maxWidth": 3840, "maxHeight": 2160, "videoBitrate": "16000k", "audioBitrate": "256k"}
-  },
-  "videoPixFmt": "yuv420p",
-  "audioCodec": "aac"
-}
-```
-
-- `presets`: one entry per Target Quality. `maxWidth`/`maxHeight` is the largest video that
-  quality allows; sizes are compared long side to long side, so a portrait phone video
-  (1080×1920) counts as 1080p. The bitrates are picked by the size of the video Mango outputs,
-  not by the Target Quality: a 720p file gets the `720p` bitrates even on the 4K setting. Raise
-  `videoBitrate` for better picture quality, or lower it if playback stutters.
-- `videoPixFmt` and `audioCodec`: leave these as they are unless you know your TV needs
-  something else.
-
-Files written by Mango versions before Target Quality used a different format. Mango keeps an
-old file as `encoding-defaults.json.invalid` and writes the new defaults; copy your bitrates
-over by hand if you'd changed them.
-
-**`stream-profiles.json`: what your TV can play without conversion**
-
-This is the file Supported Formats edits. It has one profile per protocol: `dash` for
-Chromecast and `hls` for AirPlay. A video track is copied when it matches one of the profile's
-entries and fits the Target Quality. Otherwise it's converted to H.264.
-
-- `videoCapabilities`: video codecs the TV plays (`h264`, `hevc`, `vp9`, …), each with
-  `maxWidth`, `maxHeight` and `maxFps`. A codec can have several entries (for example H.264 at
-  4K up to 30 fps and at 1080p up to 60 fps); a video is copied if it fits any of them.
-  Changing a codec in Supported Formats replaces its entries, including any fps limits you set
-  by hand.
-- `audioCapabilities`: audio codecs the TV plays (`aac`, `opus`, …), each with `maxChannels`
-  and `maxSampleRate`.
-- `rotationSupported`: the **Rotated video** checkbox (`false` if missing).
-- `segmentDurationSec`: the length of each streamed chunk in seconds.
-
-Leave the other fields (file names, extensions, subtitle settings) unchanged. A file written by
-an earlier version stays valid, but keeps its old defaults: use **Restore Defaults** to pick up
-H.265 (HEVC) support for Chromecast.
-
-**`settings.json`: general settings**
-
-- `videoTranscodeMode`: `automatic`, `forceDecode` or `forceCopy` (the same as the sidebar
-  setting).
-- `encodingPreset`: `720p`, `1080p` or `4k` (the Target Quality setting; `1080p` by default).
-- `audioLanguages`: preferred audio languages, best first, as language codes (e.g.
-  `["jpn", "eng"]`). Empty: the file's default track.
-- `subtitleMode`: when subtitles show for a file you didn't pick tracks for: `off`,
-  `foreignAudioOnly` (when the audio isn't in one of your languages; the default), `always` or
-  `forcedOnly`. Forced subtitles in the audio's language show in every mode but `off`.
-- `subtitleLanguages`: preferred subtitle languages, best first. Empty: the same as
-  `audioLanguages`.
-
-  Playback never changes these. Tracks you pick are remembered for the file, and their
-  languages for the rest of its folder (`folder_tracks.json`).
-- `autoplayNextInFolder`: the **Play next video in folder automatically** setting (`true` by
-  default).
-- `listenOnlyWhileStreaming`: opens the HTTP port only while something streams (`true` by
-  default).
-- `showSystemNotifications`: a notification when a video finishes while Mango's window isn't
-  in front (`true` by default).
-- `logDebug`: more detail in the logs, from the next launch (`false` by default).
-- `streamStartDelayMs`: how long Mango waits after starting the conversion before telling the
-  TV to play (in milliseconds, up to `30000`). Raise it if playback fails or stalls right after
-  starting.
-- `streamStartReadyPercent`: the wait ends early once this percentage of the file has been
-  converted (`0` to `100`).
-- `remoteStreamingEnabled`: the **Remote streaming** switch (`false` by default).
-- `remoteStreamingAllowed`: **Allow my clients to stream** (`true` by default).
-- `remoteDeviceName`: this device's name as paired Mangos see it, from the next pairing.
-  Unset: the computer's name.
-- `remoteSignalingUrl`: the signaling service. Release builds have it built in; builds from
-  source need it set (see [LINUX.md](LINUX.md#the-signaling-server)).
-- `ffmpegFolder` (Linux only): a folder with an `ffmpeg` and `ffprobe` to use when the
-  bundled ones lack an encoder (see [LINUX.md](LINUX.md)).
+DLNA TVs and remote streaming have a few limits of their own: see [DLNA TVs](#dlna-tvs) and
+[Remote streaming](#remote-streaming).
 
 ## Building from source
 

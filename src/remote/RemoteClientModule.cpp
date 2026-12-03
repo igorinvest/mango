@@ -13,7 +13,8 @@ RemoteClientModule::RemoteClientModule(
     : m_thread(thread),
       m_callbacks(std::move(callbacks)),
       m_libraries(std::move(coverFolder), [this] { OnLibraryChanged(); }),
-      m_playback(thread, PlaybackCallbacks())
+      m_playback(thread, PlaybackCallbacks()),
+      m_receiver(thread, ReceiverCallbacks())
 {
 }
 
@@ -78,11 +79,54 @@ RemotePlayback::Callbacks RemoteClientModule::PlaybackCallbacks()
     };
 }
 
+PushReceiver::Callbacks RemoteClientModule::ReceiverCallbacks()
+{
+    return {
+        .send = [this](const std::string& peerId,
+                    const std::string& text) { return m_connections && m_connections->Send(peerId, text); },
+        .isAllowed = [this](const std::string& peerId) {
+            const auto* peer = m_sources ? m_sources->Find(peerId) : nullptr;
+            return peer && peer->allowPush;
+        },
+        .onNotice = [this](const std::string& code, const std::string& peerId, const std::string& entryId,
+                        const std::string& device) { PushNotice(code, peerId, entryId, device); },
+    };
+}
+
+// "Office Mac is playing Movie.mkv on Mum's TV": so the person at B always
+// knows why something started.
+void RemoteClientModule::PushNotice(
+    const std::string& code, const std::string& peerId, const std::string& entryId, const std::string& device)
+{
+    const auto entry = m_libraries.Find(entryId);
+    RemoteNotice notice;
+    notice.code = code;
+    notice.peer = NameOf(peerId);
+    notice.file = entry ? entry->title : std::string();
+    notice.device = device;
+    m_callbacks.onNotice(std::move(notice));
+}
+
+void RemoteClientModule::SetPushAllowed(const std::string& deviceId, bool allowed)
+{
+    const auto* peer = m_sources ? m_sources->Find(deviceId) : nullptr;
+    if (!peer || peer->allowPush == allowed)
+    {
+        return;
+    }
+    auto updated = *peer;
+    updated.allowPush = allowed;
+    m_sources->Add(std::move(updated));
+    Log::Info(LogCategory::Remote, "{} {} play on this device", NameOf(deviceId), allowed ? "may" : "may no longer");
+    m_receiver.OnPermissionChanged(deviceId);
+    m_callbacks.onChanged();
+}
+
 void RemoteClientModule::Notice(const std::string& code, const std::string& peerId, const std::string& reason,
     const std::vector<std::string>& items)
 {
     m_callbacks.onNotice(
-        {.code = code, .peer = peerId.empty() ? "" : NameOf(peerId), .reason = reason, .file = {}, .items = items});
+        {.code = code, .peer = peerId.empty() ? "" : NameOf(peerId), .reason = reason, .file = {}, .items = items, .device = {}});
 }
 
 // ---- Setup ------------------------------------------------------------------
@@ -110,10 +154,9 @@ void RemoteClientModule::CreatePairing(const ModuleSetup& setup)
 void RemoteClientModule::CreateConnections(const ModuleSetup& setup)
 {
     m_connections = std::make_unique<PeerConnections>(PeerConnections::Mode::Offer, m_thread, setup.identity,
-        *m_sources, setup.signaling,
+        *m_sources, setup.path,
         PeerConnections::Callbacks{
             .onChanged = [this] { m_callbacks.onChanged(); },
-            .onNotice = [this](const std::string& code, const std::string& peerId) { Notice(code, peerId); },
             .onMessage = [this](const std::string& peerId, const std::string& text) { OnMessage(peerId, text); },
             .onBinary = [this](const std::string& peerId, std::string bytes) { OnFrame(peerId, bytes); },
             .onLinkUp = [this](const std::string& peerId, std::shared_ptr<LinkTransport> transport) {
@@ -130,6 +173,28 @@ void RemoteClientModule::Shutdown()
     m_pairing.reset();
     FailForwarding();
     m_connections.reset();
+}
+
+bool RemoteClientModule::Has(const std::string& deviceId) const { return m_sources && m_sources->Find(deviceId); }
+
+void RemoteClientModule::AddPaired(PairedPeer peer)
+{
+    if (!m_sources)
+    {
+        return;
+    }
+    Log::Info(LogCategory::Remote, "paired on this network with source {} ({})", peer.name, peer.deviceId);
+    m_sources->Add(peer);
+    OnPaired(peer);
+    m_callbacks.onChanged();
+}
+
+void RemoteClientModule::OnPeerNearby(const std::string& deviceId)
+{
+    if (m_connections)
+    {
+        m_connections->OnPeerNearby(deviceId);
+    }
 }
 
 // The new source is reachable right now.
@@ -320,6 +385,10 @@ void RemoteClientModule::OnMessage(const std::string& peerId, const std::string&
         m_playback.HandleTranscodeStatus(peerId, text);
         return;
     }
+    if (m_receiver.HandleMessage(peerId, message->type, text))
+    {
+        return;
+    }
     Log::Debug(LogCategory::Remote, "unhandled {} from source {}", message->type, peerId.substr(0, 8));
 }
 
@@ -345,6 +414,7 @@ void RemoteClientModule::OnLinkUp(const std::string& peerId, std::shared_ptr<Lin
         m_forwarding[peerId] = client;
     }
     m_playback.OnLinkUp(peerId);
+    m_receiver.OnLinkUp(peerId);
     m_libraries.Fetch(peerId, NameOf(peerId), client);
 }
 
@@ -367,6 +437,7 @@ void RemoteClientModule::OnLinkDown(const std::string& peerId)
         client->FailAll();
     }
     m_playback.OnLinkDown(peerId);
+    m_receiver.OnLinkDown(peerId);
 }
 
 void RemoteClientModule::FailForwarding()

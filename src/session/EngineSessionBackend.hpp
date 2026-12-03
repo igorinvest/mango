@@ -1,12 +1,14 @@
 #pragma once
 
 #include "SessionBackend.hpp"
+#include "receivers/ReceiverRegistry.hpp"
 
 namespace mango
 {
 
 // The real SessionBackend: Engine's own methods, plus the change listeners
-// of Library, PlaybackHistory and Settings.
+// of Library, PlaybackHistory and Settings. Device calls go to the receiver
+// of the device's kind.
 class EngineSessionBackend final : public SessionBackend
 {
    public:
@@ -32,6 +34,8 @@ class EngineSessionBackend final : public SessionBackend
     void SetEncodingPreset(const std::string& preset) override;
     void SetAutoplayNextInFolder(bool enabled) override;
     void SetListenOnlyWhileStreaming(bool enabled) override;
+    void SetDlnaServerEnabled(bool enabled) override;
+    void SetDeviceKindEnabled(const std::string& kind, bool enabled) override;
     void SetLogDebug(bool enabled) override;
     void SetShowSystemNotifications(bool enabled) override;
     void SetAudioLanguages(const std::vector<std::string>& codes) override;
@@ -53,18 +57,23 @@ class EngineSessionBackend final : public SessionBackend
     std::string ClassifyLocalEnd(
         const std::string& fastHash, double positionSeconds, const std::string& endReason) override;
     void NotifyStoppedByUser(const std::string& fastHash) override;
+    std::optional<std::string> FallBackToRelay(const std::string& fastHash, const std::string& deviceKey) override;
 
-    CastDiscoveryResult DiscoverDevices() override;
-    CastPlaybackStatus QueryStatus(const CastDevice& device) override;
-    std::string Play(const CastDevice& device) override;
-    std::string Pause(const CastDevice& device) override;
-    std::string Stop(const CastDevice& device) override;
-    std::string Seek(const CastDevice& device, double positionSeconds) override;
-    std::string Load(const CastDevice& device, const CastLoadRequest& request) override;
-    std::string SetSubtitleTrack(const CastDevice& device, const std::string& fastHash, int index) override;
+    ReceiverDiscovery DiscoverDevices(const std::vector<std::string>& kinds) override;
+    std::vector<ReceiverDevice> PeerTargetDevices() override;
+    CastPlaybackStatus QueryStatus(const ReceiverDevice& device) override;
+    std::string Play(const ReceiverDevice& device) override;
+    std::string Pause(const ReceiverDevice& device) override;
+    std::string Stop(const ReceiverDevice& device) override;
+    std::string Seek(const ReceiverDevice& device, double positionSeconds) override;
+    std::string SetSubtitleTrack(const ReceiverDevice& device, const std::string& fastHash, int index) override;
+    std::string Load(const ReceiverDevice& device, const ReceiverLoadRequest& request) override;
+    std::string AskToPlay(const ReceiverDevice& device, const std::string& fastHash, double startSeconds,
+        const TrackRequest& tracks) override;
 
    private:
     Engine& m_engine;
+    ReceiverRegistry m_receivers;
 };
 
 }  // namespace mango

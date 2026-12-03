@@ -37,6 +37,22 @@ void RemoteStreaming::SetDeviceName(const std::string& name) { m_core->SetDevice
 
 void RemoteStreaming::OpenInvite() { m_core->OpenInvite(); }
 
+void RemoteStreaming::OpenNearbyPairing() { m_core->OpenNearbyPairing(); }
+
+void RemoteStreaming::SetPushAllowed(const std::string& deviceId, bool allowed)
+{
+    m_core->SetPushAllowed(deviceId, allowed);
+}
+
+void RemoteStreaming::CloseNearbyPairing() { m_core->CloseNearbyPairing(); }
+
+void RemoteStreaming::PairNearby(const std::string& deviceId, const std::string& direction)
+{
+    m_core->PairNearby(deviceId, direction);
+}
+
+void RemoteStreaming::ConfirmNearbyPairing(bool accept) { m_core->ConfirmNearbyPairing(accept); }
+
 void RemoteStreaming::CancelHostPairing() { m_core->CancelHostPairing(); }
 
 void RemoteStreaming::RemoveClient(const std::string& deviceId) { m_core->RemoveClient(deviceId); }

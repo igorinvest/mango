@@ -425,6 +425,7 @@ struct ConvertingHost final : RemoteHost
         return hosted;
     }
     std::optional<std::string> ServerUrl() override { return "http://127.0.0.1:1"; }
+    bool WriteDirectProbe(const std::string&, const std::string&) override { return false; }
     std::string CurrentStreamFastHash() override
     {
         std::lock_guard lock(mutex);

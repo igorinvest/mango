@@ -266,7 +266,7 @@ TrackList StreamManager::MuxedTracks(const TrackList& trackList, const StreamPro
     // conversion never sees the subtitle track at all — it's extracted
     // separately by SubtitleExtractor.
     auto muxed = trackList;
-    if (profile.sidecarSubtitles)
+    if (!profile.MuxesSubtitles())
     {
         muxed.subtitleTrack = std::nullopt;
     }

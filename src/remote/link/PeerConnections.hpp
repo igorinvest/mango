@@ -10,6 +10,7 @@
 
 #include "../RemoteState.hpp"
 #include "../pairing/PeerStore.hpp"
+#include "../local/SignalPath.hpp"
 #include "../signaling/SignalingClient.hpp"
 #include "PeerLink.hpp"
 
@@ -49,8 +50,6 @@ class PeerConnections
     {
         // Something in Status changed.
         std::function<void()> onChanged;
-        // A notice for the user: "peerConnectionFailed".
-        std::function<void(const std::string& code, const std::string& peerId)> onNotice;
         // A message from a Ready link that the link doesn't handle itself.
         std::function<void(const std::string& peerId, const std::string& text)> onMessage;
 
@@ -64,8 +63,10 @@ class PeerConnections
         std::function<void(const std::string& peerId)> onLinkDown;
     };
 
+    // Signals go through path: local signaling for a peer seen on this
+    // network, else the service.
     PeerConnections(Mode mode, SessionThread& thread, const DeviceIdentity& identity, const PeerStore& peers,
-        SignalingClient& signaling, Callbacks callbacks);
+        SignalPath& path, Callbacks callbacks);
     ~PeerConnections();
 
     PeerConnections(const PeerConnections&) = delete;
@@ -75,6 +76,10 @@ class PeerConnections
 
     // Offer mode: offers to every peer that isn't connected.
     void OnSignalingReady();
+
+    // Offer mode: peerId showed up on this network; offers to it there
+    // unless its link is up (a link through the service stays).
+    void OnPeerNearby(const std::string& peerId);
 
     // Offer mode: offers to peerId now (and keeps retrying); false if it
     // isn't in the store, or this is Answer mode.
@@ -119,7 +124,8 @@ class PeerConnections
         bool wanted = false;
         // How the last link ended, shown while there's none.
         std::string lastLink = "disconnected";
-        bool failureNoticed = false;
+        // The failure is logged once per run of failures.
+        bool failureLogged = false;
         std::chrono::seconds backoff{5};
         SessionThread::TimerId timer = 0;
     };
@@ -140,7 +146,7 @@ class PeerConnections
     const Mode m_mode;
     SessionThread& m_thread;
     const PeerStore& m_peers;
-    SignalingClient& m_signaling;
+    SignalPath& m_path;
     Callbacks m_callbacks;
     PeerLinkContext m_context;
 

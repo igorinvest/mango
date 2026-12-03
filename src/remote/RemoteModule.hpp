@@ -6,6 +6,7 @@
 
 #include "RemoteState.hpp"
 #include "identity/DeviceIdentity.hpp"
+#include "local/SignalPath.hpp"
 #include "signaling/SignalingClient.hpp"
 
 namespace mango::remote
@@ -39,6 +40,8 @@ struct ModuleSetup
 {
     const DeviceIdentity& identity;
     SignalingClient& signaling;
+    // How the links' offers and answers travel: the LAN or the service.
+    SignalPath& path;
     // The module's own list: clients.json or sources.json.
     std::filesystem::path storePath;
     std::string deviceName;

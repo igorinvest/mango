@@ -7,6 +7,7 @@
 
 #include "CurrentConversion.hpp"
 #include "EngineRemote.hpp"
+#include "EnginePushPlayer.hpp"
 #include "EngineRemoteHost.hpp"
 #include "EngineStreams.hpp"
 #include "ShutdownCoordinator.hpp"
@@ -17,6 +18,8 @@
 #include "configuration/AutoplaySetting.hpp"
 #include "configuration/EncodingPreset.hpp"
 #include "configuration/ListenModeSetting.hpp"
+#include "configuration/DlnaServerSetting.hpp"
+#include "dlna/server/DlnaMediaServer.hpp"
 #include "configuration/Languages.hpp"
 #include "configuration/Settings.hpp"
 #include "configuration/StreamStartDelay.hpp"
@@ -70,15 +73,7 @@ void ApplyDefaultTracks(
         std::ranges::contains(entry.subtitleTracks, subtitle, &TrackInfo::index) ? subtitle : -1;
 }
 
-const char* PlaylistName(PlaylistType playlist)
-{
-    switch (playlist)
-    {
-        case PlaylistType::DASH: return "DASH";
-        case PlaylistType::HLS: return "HLS";
-    }
-    return "unknown";
-}
+const char* PlaylistName(PlaylistType playlist) { return PlaylistTypes::Name(playlist).data(); }
 
 std::string ToString(ChromecastPlaybackState state)
 {
@@ -211,6 +206,21 @@ void ConnectLibraryToHistory()
         });
 }
 
+// The session's library state, as the apps get it.
+LibraryState ReadLibrary(const Session* session)
+{
+    LibraryState state;
+    if (session)
+    {
+        constexpr glz::opts lenient{.error_on_unknown_keys = false};
+        if (glz::read<lenient>(state, session->GetPartJson(SessionPart::Library)))
+        {
+            return {};
+        }
+    }
+    return state;
+}
+
 }  // namespace
 
 struct Engine::Impl
@@ -218,16 +228,61 @@ struct Engine::Impl
     StreamingSession session;
     bool started = false;
 
+    // Browse mode, while "dlnaServerEnabled" is on. After session: stopped
+    // before it goes.
+    DlnaMediaServer dlnaServer{[this]
+        {
+            const auto status = session.GetStatus();
+            return status.isListening && !status.ip.empty() ? std::format("http://{}:{}", status.ip, status.port)
+                                                           : std::string();
+        },
+        [this] { return ReadLibrary(appSession.get()); }};
+
     // Created by the Engine constructor: it calls back into the engine.
     std::unique_ptr<Session> appSession;
 
     RemoteStreaming remote;
+
+    // What paired Mangos push plays through appSession; detached first.
+    std::shared_ptr<EnginePushPlayer> pushPlayer;
 
     // Engine calls for entries of a paired peer's library.
     EngineRemote remoteCalls{session, remote};
     CurrentConversion conversion{
         [this](const std::string& entryId) { return remoteCalls.TranscodeStatusOf(entryId); }};
 };
+
+namespace
+{
+
+// A video a TV browsing Mango asked for: the default tracks, the DLNA
+// profile. Its stream ID, or nullopt.
+std::optional<std::string> StartDlnaStream(const Engine& engine, const std::string& fastHash)
+{
+    constexpr glz::opts lenient{.error_on_unknown_keys = false};
+    StreamInitiation started;
+    if (glz::read<lenient>(started, engine.InitiateStreamJson(fastHash, {}, PlaylistType::Progressive, {})) ||
+        !started.success)
+    {
+        return std::nullopt;
+    }
+    return started.streamId;
+}
+
+// The port stays open while the media server runs: TVs browse it any time.
+void ApplyDlnaServer(StreamingSession& session, DlnaMediaServer& server, bool on)
+{
+    if (on)
+    {
+        session.SetHeldOpen(true);
+        server.Start();
+        return;
+    }
+    server.Stop();
+    session.SetHeldOpen(false);
+}
+
+}  // namespace
 
 Engine::Engine() : impl(std::make_unique<Impl>())
 {
@@ -240,11 +295,18 @@ Engine::Engine() : impl(std::make_unique<Impl>())
         [&remote = impl->remote](const std::string& peerId) { return remote.Core().FindClient(peerId); });
     impl->session.SetRemoteHandler(
         [handler](const httplib::Request& req, httplib::Response& res) { handler.Handle(req, res); });
+    impl->session.SetDlnaHandler([&server = impl->dlnaServer](const httplib::Request& req, httplib::Response& res)
+        { server.Handle(req, res); });
+    impl->dlnaServer.SetStreamStarter([this](const std::string& fastHash) { return StartDlnaStream(*this, fastHash); });
 }
 
 Engine::~Engine()
 {
     // Its workers call into the engine: before anything else goes.
+    if (impl->pushPlayer)
+    {
+        impl->pushPlayer->Detach();
+    }
     impl->appSession.reset();
     impl->remote.Shutdown();
     Stop();
@@ -278,8 +340,11 @@ void Engine::Start()
         .detach();
 
     impl->session.Enable(ListenModeSetting::GetListenOnlyWhileStreaming());
+    ApplyDlnaServer(impl->session, impl->dlnaServer, DlnaServerSetting::Get());
     impl->appSession->Start();
     impl->remote.Core().SetHost(std::make_shared<EngineRemoteHost>(*this, impl->session, impl->conversion));
+    impl->pushPlayer = std::make_shared<EnginePushPlayer>(*impl->appSession);
+    impl->remote.Core().SetPushPlayer(impl->pushPlayer);
     impl->remote.Start();
 }
 
@@ -292,6 +357,7 @@ void Engine::Stop()
     impl->started = false;
 
     Log::Info(LogCategory::Engine, "stopping the server");
+    ApplyDlnaServer(impl->session, impl->dlnaServer, false);
     impl->session.Disable();
 }
 
@@ -511,9 +577,12 @@ std::string Engine::QueryCastPlaybackStatusJson(
     payload.isFromThisServer = status.isFromThisServer;
     payload.hasMediaInfo = !status.contentUrl.empty();
     payload.fastHash = StreamFastHash(status);
-    if (payload.fastHash.empty() && status.isFromThisServer)
+    if (payload.fastHash.empty())
     {
+        // A peer's stream: through this server's relay, or straight from
+        // the peer, which this server handed out all the same.
         payload.fastHash = impl->remoteCalls.EntryForUrl(status.contentUrl);
+        payload.isFromThisServer = payload.isFromThisServer || !payload.fastHash.empty();
     }
     payload.idleReason = status.idleReason;
 
@@ -621,6 +690,15 @@ std::string Engine::SetCastSubtitleTrack(const std::string& ipAddress, int port,
 
     return LogCastCommand(ipAddress, port, command,
         ChromecastControl::SetActiveSubtitleTrack(ipAddress, port, subtitleTrackIndex, timeoutMs));
+}
+
+std::string Engine::FallBackToRelay(const std::string& fastHash, const std::string& deviceKey) const
+{
+    if (!EngineRemote::Is(fastHash))
+    {
+        return {};
+    }
+    return impl->remoteCalls.FallBackToRelay(fastHash, deviceKey).value_or("");
 }
 
 std::string Engine::InitiateStreamJson(
@@ -854,6 +932,17 @@ void Engine::SetListenOnlyWhileStreaming(bool enabled)
 {
     ListenModeSetting::SetListenOnlyWhileStreaming(enabled);
     impl->session.SetListenOnlyWhileStreaming(enabled);
+}
+
+bool Engine::GetDlnaServerEnabled() const { return DlnaServerSetting::Get(); }
+
+void Engine::SetDlnaServerEnabled(bool enabled)
+{
+    DlnaServerSetting::Set(enabled);
+    if (impl->started)
+    {
+        ApplyDlnaServer(impl->session, impl->dlnaServer, enabled);
+    }
 }
 
 std::string Engine::GetSettingsFolder() const { return File::ToUtf8(File::getApplicationDataPath()); }

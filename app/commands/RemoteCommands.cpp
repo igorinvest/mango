@@ -83,8 +83,8 @@ void PrintPeers(Output& out, const std::string& title, const std::vector<mango::
     for (std::size_t i = 0; i < peers.size(); ++i)
     {
         const auto& peer = peers[i];
-        out.Print("    {}. {} ({})  [{}]{}", i + 1, peer.name, peer.deviceId.substr(0, 8), LinkText(peer),
-            LibraryText(peer));
+        out.Print("    {}. {} ({})  [{}]{}{}", i + 1, peer.name, peer.deviceId.substr(0, 8), LinkText(peer),
+            LibraryText(peer), peer.pushAllowed ? "  may play here" : "");
     }
 }
 
@@ -297,9 +297,29 @@ void Remove(Output& out, RemoteWatcher& watcher, Side side, const Args& args)
     out.Print("Removed {} from your {}.", peer->name, side == Side::Clients ? "clients" : "sources");
 }
 
+// On a headless B: whether a source may play on this device's TVs.
+void AllowPush(Output& out, RemoteWatcher& watcher, const Args& args)
+{
+    const auto allowed = args.size() == 2 ? ParseBool(args[1]) : std::nullopt;
+    if (!allowed)
+    {
+        out.Print("Usage: allow-push <source> on|off");
+        return;
+    }
+    const auto peer = FindPeer(out, watcher, Side::Sources, args[0]);
+    if (!peer)
+    {
+        return;
+    }
+    watcher.Remote().SetPushAllowed(peer->deviceId, *allowed);
+    out.Print("{} {} play videos on this device's TVs.", peer->name, *allowed ? "can" : "can't");
+}
+
 void RegisterSourceCommands(CommandTable& table, CommandContext& context)
 {
     auto& watcher = context.remote;
+    table.Add({"allow-push", "<source> on|off", "Let a source play videos on this device's TVs",
+        [&context, &watcher](const Args& args) { AllowPush(context.out(), watcher, args); }});
     table.Add({"connect", "<source>", "Connect to a source now",
         [&context, &watcher](const Args& args) {
             if (const auto peer = PeerArgument(context.out(), watcher, Side::Sources, args, "connect"))

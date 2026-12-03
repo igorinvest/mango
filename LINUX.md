@@ -5,7 +5,7 @@ On Linux, Mango runs headless: there's no desktop app, only the `mango` command.
 - **As a background service**: systemd runs Mango with no prompt, so it keeps serving after you log out.
 - **In a terminal** (over SSH, too): `mango` shows a `mango>` prompt where you type commands to add videos, pick a TV and play. While the service runs, the terminal connects to it and the commands run there.
 
- It streams your videos to Chromecast devices on the same network, and gives you stream URLs for VLC or any other player.
+ It streams your videos to Chromecast and DLNA TVs on the same network, and gives you stream URLs for VLC or any other player.
 
 It needs Ubuntu 24.04 or later, or Debian 13 or later, on x64.
 
@@ -42,11 +42,11 @@ mango> play 3
 - `help` lists every command.
 - `play 3 sub=2` picks subtitle track 2. `info 3` lists a video's tracks.
 - `stream <movie>` starts a stream and prints its URL, so you can open it in a player instead of a TV.
-- `settings` and `set` change the transcoding quality, the transcoding mode, the listen mode and debug logging.
+- `settings` and `set` change the transcoding quality, the transcoding mode, the listen mode, debug logging, `set chromecasts off` and `set dlnatvs off`, which stop looking for Chromecasts or DLNA TVs to play on, and `set dlna on`, which lets TVs browse this library in their own media app (see [DLNA TVs](README.md#dlna-tvs)).
 - `languages` sets your preferred audio and subtitle languages.
 - `quit` exits. While the service runs, it only closes the prompt (see below).
 
-Mango's data (the library, settings.json, pairing information and stream logs) is stored in `~/.local/share/Mango`. The settings are described in the README.
+Mango's data (the library, settings.json, pairing information and stream logs) is stored in `~/.local/share/Mango`. The settings are described in [CONFIGURATION.md](CONFIGURATION.md).
 
 ## Run in the background
 
@@ -156,12 +156,14 @@ Without a GPU, Mango converts with the CPU, which needs the system ffmpeg: `sudo
 ## Network
 
 - **Chromecast discovery** uses mDNS (UDP port 5353).
-- **Streaming** uses an HTTP server on port 8080, or on the next free port if 8080 is taken. Typing `server` at the `mango>` prompt shows the address. By default the port is open only while something streams; `set listen always` keeps it open.
+- **DLNA** uses SSDP (UDP port 1900): to find DLNA TVs, and, with `set dlna on`, for TVs to find Mango.
+- **Streaming** uses an HTTP server on port 8080, or on the next free port if 8080 is taken. Typing `server` at the `mango>` prompt shows the address. By default the port is open only while something streams; `set listen always` keeps it open, and so does `set dlna on`.
 
-If you use a firewall, allow both from your local network. With ufw, for example:
+If you use a firewall, allow these from your local network. With ufw, for example:
 
 ```sh
 sudo ufw allow from 192.168.1.0/24 to any port 5353 proto udp
+sudo ufw allow from 192.168.1.0/24 to any port 1900 proto udp
 sudo ufw allow from 192.168.1.0/24 to any port 8080:8090 proto tcp
 ```
 
@@ -186,6 +188,8 @@ Then run `wsl --shutdown` in PowerShell and open WSL again.
 ```powershell
 Set-NetFirewallHyperVVMSetting -Name '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -DefaultInboundAction Allow
 ```
+
+**Pairing on the network** works only one way under WSL: Mango in WSL sees the other Mangos on the network, but they don't see it. A Mac finds its service, but not its details (the TXT record), which go missing between WSL and the network. Pair from the WSL side (`nearby`, then `pair-nearby`; in the desktop app, Settings › Remote › Nearby devices), or with a pairing link. Once paired, both sides stream normally.
 
 **Remote streaming** works under WSL too. If `remote` stays at `signaling: connecting`, see "Can't reach the signaling server" under Troubleshooting. DNS and corporate proxies are the usual causes under WSL.
 

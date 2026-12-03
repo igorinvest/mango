@@ -259,6 +259,11 @@ struct StreamInitiation
     // "unsupportedCodec", "fileUnreadable", "outputFailed" or "unknown"
     // (see ConversionErrors::ToString). Empty on success.
     std::string error;
+
+    // For a paired peer's video only: "direct" when serverUrl is the
+    // peer's own address (the TV fetches from it on this network), "relay"
+    // when it's this server's /remote/<peerId>; empty for local videos.
+    std::string path;
 };
 
 // Result of Engine::GetTranscodeStatusJson: which library file the current
@@ -485,6 +490,13 @@ class Engine
     [[nodiscard]] std::string InitiateStreamJson(const std::string& fastHash, const TrackRequest& tracks,
         PlaylistType playlist = PlaylistType::DASH, const std::string& deviceKey = {}) const;
 
+    // A TV (deviceKey as for InitiateStreamJson) couldn't play the paired
+    // peer's video fastHash from the peer's own address (path "direct"):
+    // the serverUrl of this server's relay to load it from instead, "" when
+    // there is none. That peer and TV use the relay for the rest of this
+    // run. The peer's stream keeps running. Blocking (opens the server).
+    [[nodiscard]] std::string FallBackToRelay(const std::string& fastHash, const std::string& deviceKey) const;
+
     // Every language the engine knows, as [{"code": "eng", "name":
     // "English"}, ...] sorted by name — for the language preference pickers
     // (see Session::SetAudioLanguages).
@@ -634,6 +646,13 @@ class Engine
     // fetched.
     [[nodiscard]] bool GetListenOnlyWhileStreaming() const;
     void SetListenOnlyWhileStreaming(bool enabled);
+
+    // "Share library with TVs (DLNA)" (default false; see DlnaServerSetting):
+    // Mango as a DLNA media server that TVs browse (see
+    // dlna/server/DlnaMediaServer.hpp). Applies right away; while on, the
+    // HTTP port stays open.
+    [[nodiscard]] bool GetDlnaServerEnabled() const;
+    void SetDlnaServerEnabled(bool enabled);
 
     // Writes one line into the engine's log, so the app's decisions and the
     // engine's share one timeline (see docs/logging-scope.md). level is

@@ -139,12 +139,14 @@ void PrintStreamUrl(const CommandContext& context, const Args& args)
 {
     if (args.empty())
     {
-        context.out().Print("Usage: stream <movie> [audio=N] [sub=N|off] [hls]");
+        context.out().Print("Usage: stream <movie> [audio=N] [sub=N|off] [hls|ts]");
         return;
     }
     const auto entry = FindMovie(context.out(), context.engine, args.front());
     const auto choice = entry ? ParseChoice(context, *entry, args) : std::nullopt;
-    const auto playlist = std::ranges::contains(args, std::string("hls")) ? PlaylistType::HLS : PlaylistType::DASH;
+    const auto playlist = std::ranges::contains(args, std::string("hls"))  ? PlaylistType::HLS
+                          : std::ranges::contains(args, std::string("ts")) ? PlaylistType::Progressive
+                                                                           : PlaylistType::DASH;
     const auto stream = choice ? Initiate(context, *entry, *choice, playlist) : std::nullopt;
     if (!stream)
     {
@@ -156,6 +158,10 @@ void PrintStreamUrl(const CommandContext& context, const Args& args)
     if (!stream->subtitleAddress.empty())
     {
         context.out().Print("subtitles: {}/stream/{}", baseUrl, stream->subtitleAddress);
+    }
+    if (!stream->path.empty())
+    {
+        context.out().Print("path: {}", stream->path == "direct" ? "direct from the peer" : "through this relay");
     }
 }
 
@@ -182,7 +188,7 @@ void RegisterStreamCommands(CommandTable& table, CommandContext& context)
     table.Add({"play", "<movie> [audio=N] [sub=N|off] [from=TIME]",
         "Cast a movie to the selected TV (resumes by default)",
         [&context](const Args& args) { Play(context, args); }});
-    table.Add({"stream", "<movie> [audio=N] [sub=N|off] [hls]",
+    table.Add({"stream", "<movie> [audio=N] [sub=N|off] [hls|ts]",
         "Start a stream and print its URL, for other players",
         [&context](const Args& args) { PrintStreamUrl(context, args); }});
     table.Add({"progress", "", "How much of the current stream is converted",

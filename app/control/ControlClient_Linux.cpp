@@ -4,6 +4,7 @@
 #include <iostream>
 #include <thread>
 
+#include "AppVersion.hpp"
 #include "console/ConsoleText.hpp"
 
 namespace mango::cli

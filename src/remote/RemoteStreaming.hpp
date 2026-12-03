@@ -13,7 +13,9 @@ namespace mango
 namespace remote
 {
 class RemoteCore;
-}
+class LocalAnnouncer;
+class LocalBrowser;
+}  // namespace remote
 
 // Where RemoteStreaming keeps its files and which service it talks to;
 // tests change them.
@@ -28,6 +30,15 @@ struct RemoteOptions
     // Read and write "remoteStreamingEnabled", "remoteStreamingAllowed" and
     // "remoteDeviceName" in settings.json. Off: starts disabled, named after the host.
     bool useSettings = true;
+
+    // Pairing and connecting on the local network (see
+    // docs/scope/local-pairing-scope.md). Off: the service only.
+    bool localNetwork = true;
+    // Where local signaling listens; empty: this machine's LAN address.
+    std::string localBindAddress;
+    // For tests: discovery that isn't the system's mDNS.
+    std::function<std::unique_ptr<remote::LocalAnnouncer>()> makeLocalAnnouncer;
+    std::function<std::unique_ptr<remote::LocalBrowser>()> makeLocalBrowser;
 };
 
 // Remote streaming between two Mango apps (see
@@ -134,6 +145,28 @@ class RemoteStreaming
     // remotePeerId set (see LibraryEntry). Fetched when the source
     // connects; it stays listed while its link is down. Any thread.
     [[nodiscard]] std::string GetLibraryEntriesJson() const;
+
+    // ---- Pairing on the local network (see docs/scope/local-pairing-scope.md)
+
+    // While the Nearby devices list is on screen: this device names itself
+    // to the Mangos on the network and takes their pairing requests, while
+    // remote streaming is on. The list is the state's nearby.
+    void OpenNearbyPairing();
+    void CloseNearbyPairing();
+
+    // Pairs with a nearby Mango: direction "play" (this device plays its
+    // library) or "share" (it plays this device's). Both screens then show
+    // the state's lanPairing code with Pair and Cancel.
+    void PairNearby(const std::string& deviceId, const std::string& direction);
+
+    // Pair (true) or Cancel (false) on the code sheet, on either side.
+    void ConfirmNearbyPairing(bool accept);
+
+    // ---- Pushing (see docs/scope/peer-push-scope.md)
+
+    // Lets the source play videos on this device's TVs and player ("Allow
+    // <source> to play on this device"). Saved with it; off by default.
+    void SetPushAllowed(const std::string& deviceId, bool allowed);
 
     // Fetches the source's library again (after it added videos).
     void RefreshLibrary(const std::string& deviceId);

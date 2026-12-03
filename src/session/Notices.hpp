@@ -70,6 +70,19 @@ inline constexpr std::string_view SettingsNotApplied = "settingsNotApplied";
 inline constexpr std::string_view RemoteStreamStarted = "remoteStreamStarted";
 // params: peer, file.
 inline constexpr std::string_view StreamStoppedByPeer = "streamStoppedByPeer";
+
+// Pushing playback to a paired Mango (see docs/scope/peer-push-scope.md).
+// On B: peer started file on device ("Office Mac is playing Movie.mkv on
+// Mum's TV"). params: peer, file, device.
+inline constexpr std::string_view PushStarted = "pushStarted";
+// On B: peer tried to, but something else plays there. params: peer, file,
+// device.
+inline constexpr std::string_view PushRefused = "pushRefused";
+// On A: device (on peer) is playing something else. params: device, peer.
+inline constexpr std::string_view PushBusy = "pushBusy";
+// On A: peer doesn't let this Mango play on its devices. params: device,
+// peer.
+inline constexpr std::string_view PushNotAllowed = "pushNotAllowed";
 }  // namespace NoticeCode
 
 namespace Notices

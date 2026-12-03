@@ -16,9 +16,6 @@ namespace
 constexpr auto kSortOrderKey = "librarySortOrder";
 constexpr auto kLastUsedDeviceKey = "lastUsedDevice";
 constexpr auto kAppPreferencesImportedKey = "appPreferencesImported";
-constexpr auto kAirPlayId = "airplay";
-
-std::string DeviceId(const CastDevice& device) { return std::format("{}:{}", device.ipAddress, device.port); }
 
 std::int64_t UnixMs(std::chrono::system_clock::time_point at)
 {
@@ -162,6 +159,7 @@ void SessionCore::ScheduleHousekeeping()
 
 void SessionCore::Housekeeping()
 {
+    RefreshPeerDevices();
     RefreshServer();
     RefreshTranscode();
     RefreshSleep();
@@ -339,6 +337,33 @@ void SessionCore::SetListenOnlyWhileStreaming(bool enabled)
     RefreshServer();
 }
 
+void SessionCore::SetDlnaServerEnabled(bool enabled)
+{
+    m_backend->SetDlnaServerEnabled(enabled);
+    RefreshSettings();
+    RefreshServer();
+}
+
+// Off: that kind's devices leave the list now (the next scan skips them).
+// On: a scan finds them again.
+void SessionCore::SetDeviceKindEnabled(const std::string& kind, bool enabled)
+{
+    if (kind != "chromecast" && kind != "dlna" && kind != "localPlayer")
+    {
+        Log::Warning(LogCategory::UI, "unknown device kind '{}'", kind);
+        return;
+    }
+    Log::Info(LogCategory::UI, "device kind {} {}", kind, enabled ? "on" : "off");
+    m_backend->SetDeviceKindEnabled(kind, enabled);
+    RefreshSettings();
+    KeepOrPickSelection();
+    PublishDevices();
+    if (enabled && kind != "localPlayer")
+    {
+        RefreshDevices();
+    }
+}
+
 void SessionCore::SetLogDebug(bool enabled)
 {
     m_backend->SetLogDebug(enabled);
@@ -389,19 +414,19 @@ void SessionCore::RefreshDevices()
     m_discovering = true;
     PublishDevices();
     m_discoveryWorker.Run(
-        [this]
+        [this, kinds = SearchedKinds()]
         {
-            const auto result = m_backend->DiscoverDevices();
+            const auto result = m_backend->DiscoverDevices(kinds);
             Post([this, result] { ApplyDevices(result); });
         });
 }
 
-void SessionCore::ApplyDevices(const CastDiscoveryResult& result)
+void SessionCore::ApplyDevices(const ReceiverDiscovery& result)
 {
-    Log::Info(LogCategory::UI, "devices {} → {}{}", m_castDevices.size(), result.devices.size(),
+    Log::Info(LogCategory::UI, "devices {} → {}{}", m_scannedDevices.size(), result.devices.size(),
         result.succeeded ? "" : " (discovery failed)");
 
-    m_castDevices = result.devices;
+    m_scannedDevices = result.devices;
     m_discovering = false;
     m_discoveredOnce = true;
     // A condition shown from the devices part, not a notice.
@@ -454,13 +479,14 @@ void SessionCore::SelectDevice(const std::string& receiverId)
     ApplySelection(receiverId);
 }
 
-void SessionCore::SetAirPlayAvailable(bool available)
+void SessionCore::SetLocalPlayerAvailable(const std::string& kind, const std::string& name)
 {
-    m_airPlayAvailable = available;
-    if (!available && IsAirPlaySelected())
+    if (IsLocalPlayerSelected() && (kind.empty() || kind != m_localPlayer->kind))
     {
         m_selectedReceiverId.clear();
     }
+    m_localPlayer = kind.empty() ? std::nullopt : std::optional(LocalPlayer{kind, name.empty() ? kind : name});
+    Log::Info(LogCategory::UI, "local player: {}", m_localPlayer ? m_localPlayer->name : "none");
     KeepOrPickSelection();
     PublishDevices();
 }
@@ -483,33 +509,94 @@ void SessionCore::ApplySelection(const std::string& receiverId)
         m_backend->WriteSessionSetting(kLastUsedDeviceKey, receiverId);
     }
 
-    m_tracker.SetDevice(SelectedCastDevice());
+    m_tracker.SetDevice(SelectedDevice());
     PublishDevices();
     PublishNowPlaying();
 }
 
+// The scanned devices, then the app's own player, then the paired Mangos'
+// devices. Kinds switched off in the settings aren't listed.
 std::vector<SessionDevice> SessionCore::Receivers() const
 {
+    const auto toSession = [](const ReceiverDevice& device)
+    { return SessionDevice{device.receiverId, device.kind, device.name, device.ipAddress, device.port}; };
+
     std::vector<SessionDevice> receivers;
-    for (const auto& device : m_castDevices)
+    for (const auto& device : m_scannedDevices)
     {
-        receivers.push_back(SessionDevice{DeviceId(device), "chromecast", device.name, device.ipAddress, device.port});
+        if (IsSearched(device.kind))
+        {
+            receivers.push_back(toSession(device));
+        }
     }
-    if (m_airPlayAvailable)
+    if (m_localPlayer && m_settings.showLocalPlayer)
     {
-        receivers.push_back(SessionDevice{kAirPlayId, "airplay", "AirPlay", "", 0});
+        receivers.push_back(SessionDevice{m_localPlayer->kind, m_localPlayer->kind, m_localPlayer->name, "", 0});
     }
+    std::ranges::transform(m_peerDevices, std::back_inserter(receivers), toSession);
     return receivers;
 }
 
-std::optional<CastDevice> SessionCore::SelectedCastDevice() const
+std::vector<std::string> SessionCore::SearchedKinds() const
 {
-    const auto it = std::ranges::find_if(
-        m_castDevices, [this](const CastDevice& device) { return DeviceId(device) == m_selectedReceiverId; });
-    return it == m_castDevices.end() ? std::nullopt : std::optional(*it);
+    std::vector<std::string> kinds;
+    for (const auto* kind : {"chromecast", "dlna"})
+    {
+        if (IsSearched(kind))
+        {
+            kinds.emplace_back(kind);
+        }
+    }
+    return kinds;
 }
 
-bool SessionCore::IsAirPlaySelected() const { return m_selectedReceiverId == kAirPlayId; }
+bool SessionCore::IsSearched(const std::string& kind) const
+{
+    if (kind == "chromecast")
+    {
+        return m_settings.searchChromecast;
+    }
+    return kind != "dlna" || m_settings.searchDlna;
+}
+
+// The selected device, unless it's the app's own player (or nothing).
+std::optional<ReceiverDevice> SessionCore::SelectedDevice() const
+{
+    for (const auto* devices : {&m_scannedDevices, &m_peerDevices})
+    {
+        const auto it = std::ranges::find(*devices, m_selectedReceiverId, &ReceiverDevice::receiverId);
+        if (it != devices->end())
+        {
+            return *it;
+        }
+    }
+    return std::nullopt;
+}
+
+bool SessionCore::IsLocalPlayerSelected() const
+{
+    return m_localPlayer && !m_selectedReceiverId.empty() && m_selectedReceiverId == m_localPlayer->kind;
+}
+
+bool SessionCore::IsLocalTarget(const std::string& target)
+{
+    return target == "airplay" || target == "local";
+}
+
+bool SessionCore::IsPolledTarget(const std::string& target) { return !target.empty() && !IsLocalTarget(target); }
+
+std::string SessionCore::LocalDeviceKey() const
+{
+    if (!m_localPlayer || m_localPlayer->kind != "local")
+    {
+        return {};
+    }
+#if defined(_WIN32)
+    return "local:windows";
+#else
+    return "local:linux";
+#endif
+}
 
 // ---- Lookups ---------------------------------------------------------------
 
@@ -583,6 +670,7 @@ void SessionCore::PublishDevices()
 
 void SessionCore::PublishNowPlaying()
 {
+    UpdatePushSnapshot();
     if (m_snapshots.Store(SessionPart::NowPlaying, ToJson(BuildNowPlaying())))
     {
         m_notifier.Mark(SessionPart::NowPlaying);
@@ -726,6 +814,10 @@ NowPlayingState SessionCore::BuildNowPlaying() const
     state.localStreamUrl = m_local.url;
     state.localStartSeconds = m_local.startSeconds;
     state.localPlaybackId = m_local.playbackId;
+    state.localFullScreen = m_local.fullScreen;
+    state.localCommandId = m_local.commandId;
+    state.localCommand = m_local.command;
+    state.localCommandSeconds = m_local.commandSeconds;
     return state;
 }
 

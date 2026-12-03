@@ -55,7 +55,7 @@ std::string Tracks(const TrackList& trackList)
 
 std::string Target(const StreamTarget& target)
 {
-    return std::format("{}, {}, {}", target.playlist == PlaylistType::HLS ? "HLS" : "DASH",
+    return std::format("{}, {}, {}", PlaylistTypes::Name(target.playlist),
         EncodingPresetSetting::ToString(target.preset), VideoTranscodeModeSetting::ToString(target.mode));
 }
 

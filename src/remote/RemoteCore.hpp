@@ -4,6 +4,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,8 @@
 #include "RemoteState.hpp"
 #include "RemoteStreaming.hpp"
 #include "identity/DeviceIdentity.hpp"
+#include "local/LocalNetwork.hpp"
+#include "local/SignalPath.hpp"
 #include "signaling/SignalingClient.hpp"
 #include "signaling/SignalingRouter.hpp"
 
@@ -65,6 +68,12 @@ class RemoteCore
     void PingSource(const std::string& deviceId);
     void RefreshLibrary(const std::string& deviceId);
 
+    // Pairing on the local network.
+    void OpenNearbyPairing();
+    void CloseNearbyPairing();
+    void PairNearby(const std::string& deviceId, const std::string& direction);
+    void ConfirmNearbyPairing(bool accept);
+
     // Streaming, any thread.
 
     // Host: the engine, which serves this device's library. Before Start.
@@ -86,10 +95,26 @@ class RemoteCore
     }
     [[nodiscard]] RemotePlayback& Playback() { return m_client.Playback(); }
 
+    // Pushing (see docs/scope/peer-push-scope.md). Host: the clients'
+    // devices and the requests to them. Client: this device's session,
+    // which plays what a source pushes (before Start).
+    [[nodiscard]] PeerTargets& Targets() { return m_host.Targets(); }
+    [[nodiscard]] PushSender& Push() { return m_host.Push(); }
+    void SetPushPlayer(std::shared_ptr<PushPlayer> player) { m_client.SetPushPlayer(std::move(player)); }
+    void SetPushAllowed(const std::string& deviceId, bool allowed);
+
+    // deviceId announces itself on this network right now (_mango._tcp).
+    [[nodiscard]] bool IsSeenNearby(const std::string& deviceId) const;
+
    private:
     // On the thread.
     void Load();
     void CreateSignaling();
+    void CreateLocalNetwork();
+    [[nodiscard]] LocalNetwork::Callbacks LocalCallbacks();
+    void StartLocalNetwork();
+    void OnLanPaired(const LanPairing& pairing);
+    [[nodiscard]] std::string PairedAs(const std::string& deviceId) const;
     void LoadModules();
     void ApplyEnabled(bool enabled);
     void ApplyStreamingAllowed(bool allowed);
@@ -116,12 +141,19 @@ class RemoteCore
     // Made by Load; null when this device's key can't be made.
     std::optional<DeviceIdentity> m_identity;
     std::unique_ptr<SignalingClient> m_signaling;
+    std::unique_ptr<SignalPath> m_path;
+    // Null when RemoteOptions::localNetwork is off.
+    std::unique_ptr<LocalNetwork> m_local;
 
     bool m_enabled = false;
     bool m_streamingAllowed = true;
     std::string m_deviceName;
     std::string m_appVersion;
     RemoteNotice m_notice;
+
+    // The deviceIds the local browser sees, for any thread.
+    mutable std::mutex m_nearbyMutex;
+    std::set<std::string> m_nearbyIds;
 
     mutable std::mutex m_stateMutex;
     std::string m_stateJson;

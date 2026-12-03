@@ -21,6 +21,7 @@ class EngineRemoteHost final : public remote::RemoteHost
     remote::HostedStream StartStream(
         const std::string& fastHash, const TrackRequest& tracks, const StreamTarget& target) override;
     std::optional<std::string> ServerUrl() override;
+    bool WriteDirectProbe(const std::string& streamId, const std::string& value) override;
     std::string CurrentStreamFastHash() override;
     TranscodeStatus CurrentTranscode() override;
     std::string Title(const std::string& fastHash) override;

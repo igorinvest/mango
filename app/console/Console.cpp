@@ -5,6 +5,7 @@
 #include "commands/CastCommands.hpp"
 #include "commands/LanguageCommands.hpp"
 #include "commands/LibraryCommands.hpp"
+#include "commands/NearbyCommands.hpp"
 #include "commands/RemoteCommands.hpp"
 #include "commands/SettingsCommands.hpp"
 #include "commands/StreamCommands.hpp"
@@ -31,6 +32,7 @@ Console::Console(CommandContext& context) : m_context(context)
     RegisterSettingsCommands(m_table, m_context);
     RegisterLanguageCommands(m_table, m_context);
     RegisterRemoteCommands(m_table, m_context);
+    RegisterNearbyCommands(m_table, m_context);
     RegisterBuiltins();
 }
 

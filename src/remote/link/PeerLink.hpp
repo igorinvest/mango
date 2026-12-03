@@ -65,8 +65,11 @@ class PeerLink : public std::enable_shared_from_this<PeerLink>
     };
 
     // sessionId: the offerer's fresh one, or the offer's for an answerer.
+    // onLan: the signals go over local signaling, so no STUN server is
+    // asked (the connection doesn't wait for one, and works with no
+    // internet).
     static std::shared_ptr<PeerLink> Create(
-        PeerLinkContext& context, PairedPeer peer, bool offerer, std::string sessionId);
+        PeerLinkContext& context, PairedPeer peer, bool offerer, std::string sessionId, bool onLan = false);
     ~PeerLink();
 
     PeerLink(const PeerLink&) = delete;
@@ -137,6 +140,7 @@ class PeerLink : public std::enable_shared_from_this<PeerLink>
     void Teardown();
 
     PeerLinkContext& m_context;
+    bool m_onLan = false;
     const PairedPeer m_peer;
     const bool m_offerer;
     const std::string m_sessionId;

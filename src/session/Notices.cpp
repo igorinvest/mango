@@ -23,6 +23,10 @@ constexpr std::array kCatalog{
     NoticeKind{NoticeCode::SettingsNotApplied, NoticeSeverity::Warning},
     NoticeKind{NoticeCode::RemoteStreamStarted, NoticeSeverity::Info, NoticeRepeat::Window, true},
     NoticeKind{NoticeCode::StreamStoppedByPeer, NoticeSeverity::Warning, NoticeRepeat::Window, true},
+    NoticeKind{NoticeCode::PushStarted, NoticeSeverity::Info, NoticeRepeat::Window, true},
+    NoticeKind{NoticeCode::PushRefused, NoticeSeverity::Warning},
+    NoticeKind{NoticeCode::PushBusy, NoticeSeverity::Warning},
+    NoticeKind{NoticeCode::PushNotAllowed, NoticeSeverity::Warning},
 };
 
 }  // namespace

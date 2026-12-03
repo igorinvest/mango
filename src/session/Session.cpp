@@ -1,5 +1,7 @@
 #include "Session.hpp"
 
+#include <future>
+
 #include "SessionCore.hpp"
 
 namespace mango
@@ -15,6 +17,15 @@ Session::~Session() { Shutdown(); }
 void Session::Start()
 {
     m_core->Post([core = m_core.get()] { core->Start(); });
+}
+
+// The session's tasks run in order: this one runs after Start's.
+bool Session::WaitUntilStarted(std::chrono::milliseconds timeout)
+{
+    auto started = std::make_shared<std::promise<void>>();
+    auto done = started->get_future();
+    m_core->Post([started] { started->set_value(); });
+    return done.wait_for(timeout) == std::future_status::ready;
 }
 
 void Session::Shutdown() { m_core->Shutdown(); }
@@ -66,19 +77,24 @@ void Session::RefreshDevices()
 
 void Session::SelectDevice(const std::string& receiverId)
 {
-    m_core->Post([core = m_core.get(), receiverId] { core->SelectDevice(receiverId); });
+    m_core->Post([core = m_core.get(), receiverId] {
+        core->TakeOverFromPeer();
+        core->SelectDevice(receiverId);
+    });
 }
 
-void Session::SetAirPlayAvailable(bool available)
+void Session::SetLocalPlayerAvailable(const std::string& kind, const std::string& name)
 {
-    m_core->Post([core = m_core.get(), available] { core->SetAirPlayAvailable(available); });
+    m_core->Post([core = m_core.get(), kind, name] { core->SetLocalPlayerAvailable(kind, name); });
 }
 
 void Session::Play(const std::string& fastHash, const std::string& sectionId, std::optional<double> startSeconds,
     const TrackRequest& chosen)
 {
-    m_core->Post([core = m_core.get(), fastHash, sectionId, startSeconds, chosen]
-        { core->Play(fastHash, sectionId, startSeconds, chosen); });
+    m_core->Post([core = m_core.get(), fastHash, sectionId, startSeconds, chosen] {
+        core->TakeOverFromPeer();
+        core->Play(fastHash, sectionId, startSeconds, chosen);
+    });
 }
 
 void Session::SelectTracks(const std::string& fastHash, int audioTrackId, int subtitleTrackId)
@@ -104,7 +120,10 @@ void Session::PlayPause()
 
 void Session::Stop()
 {
-    m_core->Post([core = m_core.get()] { core->Stop(); });
+    m_core->Post([core = m_core.get()] {
+        core->TakeOverFromPeer();
+        core->Stop();
+    });
 }
 
 void Session::Seek(double positionSeconds)
@@ -152,6 +171,16 @@ void Session::SetListenOnlyWhileStreaming(bool enabled)
     m_core->Post([core = m_core.get(), enabled] { core->SetListenOnlyWhileStreaming(enabled); });
 }
 
+void Session::SetDlnaServerEnabled(bool enabled)
+{
+    m_core->Post([core = m_core.get(), enabled] { core->SetDlnaServerEnabled(enabled); });
+}
+
+void Session::SetDeviceKindEnabled(const std::string& kind, bool enabled)
+{
+    m_core->Post([core = m_core.get(), kind, enabled] { core->SetDeviceKindEnabled(kind, enabled); });
+}
+
 void Session::SetLogDebug(bool enabled)
 {
     m_core->Post([core = m_core.get(), enabled] { core->SetLogDebug(enabled); });
@@ -180,6 +209,31 @@ void Session::SetSubtitleLanguages(const std::vector<std::string>& codes)
 void Session::ForgetFolderTracks()
 {
     m_core->Post([core = m_core.get()] { core->ForgetFolderTracks(); });
+}
+
+// ---- Pushing from a paired Mango ------------------------------------------------
+
+void Session::PlayForPeer(const std::string& peerId, const std::string& receiverId, const std::string& entryId,
+    double startSeconds, const TrackRequest& tracks, std::function<void(const std::string& error)> done)
+{
+    m_core->Post([core = m_core.get(), peerId, receiverId, entryId, startSeconds, tracks, done = std::move(done)] {
+        core->PlayForPeer(peerId, receiverId, entryId, startSeconds, tracks, done);
+    });
+}
+
+void Session::ControlForPeer(const std::string& peerId, const std::string& action, double seconds)
+{
+    m_core->Post([core = m_core.get(), peerId, action, seconds] { core->ControlForPeer(peerId, action, seconds); });
+}
+
+void Session::SetSubtitleForPeer(const std::string& peerId, int subtitleTrackId)
+{
+    m_core->Post([core = m_core.get(), peerId, subtitleTrackId] { core->SetSubtitleForPeer(peerId, subtitleTrackId); });
+}
+
+std::optional<PushedPlayback> Session::PeerPlayback(const std::string& peerId) const
+{
+    return m_core->PeerPlayback(peerId);
 }
 
 }  // namespace mango

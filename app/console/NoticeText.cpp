@@ -65,6 +65,14 @@ std::string PairingFailureText(const std::string& reason)
     {
         return "the other device couldn't be confirmed. Make a new invite.";
     }
+    if (reason == "lanCancelled")
+    {
+        return "the codes didn't match or pairing was cancelled.";
+    }
+    if (reason == "lanUnreachable")
+    {
+        return "the other Mango can't be reached on this network.";
+    }
     return reason + ".";
 }
 
@@ -98,6 +106,25 @@ std::string RemoteText(const mango::SessionNotice& notice)
     if (code == Code::StreamStoppedByPeer)
     {
         return std::format("{} stopped because {} started a stream.", Param(notice, "file", "The video"), peer);
+    }
+    if (code == Code::PushStarted)
+    {
+        return std::format("{} is playing {} on {}.", peer, Param(notice, "file", "a video"),
+            Param(notice, "device", "this device"));
+    }
+    if (code == Code::PushRefused)
+    {
+        return std::format("{} tried to play {} on {}.", peer, Param(notice, "file", "a video"),
+            Param(notice, "device", "this device"));
+    }
+    if (code == Code::PushBusy)
+    {
+        return std::format("{} is playing something else.", Param(notice, "device", "That device"));
+    }
+    if (code == Code::PushNotAllowed)
+    {
+        return std::format("{} doesn't let this Mango play on it. Allow it there in Settings ▸ Remote.",
+            Param(notice, "device", "That device"));
     }
     return {};
 }

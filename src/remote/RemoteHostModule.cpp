@@ -2,6 +2,7 @@
 
 #include "../log/Log.hpp"
 #include "forwarding/ForwardMessages.hpp"
+#include "push/PushMessages.hpp"
 #include "signaling/SignalingMessages.hpp"
 #include "signaling/SignalingRouter.hpp"
 
@@ -9,7 +10,12 @@ namespace mango::remote
 {
 
 RemoteHostModule::RemoteHostModule(SessionThread& thread, ModuleCallbacks callbacks)
-    : m_thread(thread), m_callbacks(std::move(callbacks)), m_source(thread, SourceCallbacks())
+    : m_thread(thread),
+      m_callbacks(std::move(callbacks)),
+      m_source(thread, SourceCallbacks()),
+      m_push(thread, PushSender::Callbacks{.send = [this](const std::string& peerId, const std::string& text) {
+          return m_connections && m_connections->Send(peerId, text);
+      }})
 {
 }
 
@@ -41,10 +47,9 @@ void RemoteHostModule::CreatePairing(const ModuleSetup& setup)
 void RemoteHostModule::CreateConnections(const ModuleSetup& setup)
 {
     m_connections = std::make_unique<PeerConnections>(PeerConnections::Mode::Answer, m_thread, setup.identity,
-        *m_clients, setup.signaling,
+        *m_clients, setup.path,
         PeerConnections::Callbacks{
             .onChanged = [this] { m_callbacks.onChanged(); },
-            .onNotice = [this](const std::string& code, const std::string& peerId) { Notice(code, peerId); },
             .onMessage = [this](const std::string& peerId, const std::string& text) { OnMessage(peerId, text); },
             .onBinary = [this](const std::string& peerId, std::string bytes) { OnFrame(peerId, bytes); },
             .onLinkUp = [this](const std::string& peerId, std::shared_ptr<LinkTransport> transport) {
@@ -58,6 +63,7 @@ void RemoteHostModule::CreateConnections(const ModuleSetup& setup)
 // Everything libdatachannel holds is closed here, on the thread.
 void RemoteHostModule::Shutdown()
 {
+    m_push.FailAll();
     m_pairing.reset();
     m_adapters.clear();
     m_connections.reset();
@@ -132,9 +138,30 @@ void RemoteHostModule::Ping(const std::string& deviceId)
     }
 }
 
+bool RemoteHostModule::Has(const std::string& deviceId) const { return m_clients && m_clients->Find(deviceId); }
+
+void RemoteHostModule::AddPaired(PairedPeer peer)
+{
+    if (!m_clients)
+    {
+        return;
+    }
+    const auto deviceId = peer.deviceId;
+    Log::Info(LogCategory::Remote, "paired on this network with client {} ({})", peer.name, deviceId);
+    m_clients->Add(std::move(peer));
+    m_callbacks.onPaired(deviceId);
+    m_callbacks.onChanged();
+}
+
 std::vector<RemotePeerState> RemoteHostModule::Peers() const
 {
-    return m_connections ? m_connections->PeerStates() : std::vector<RemotePeerState>{};
+    auto peers = m_connections ? m_connections->PeerStates() : std::vector<RemotePeerState>{};
+    for (auto& peer : peers)
+    {
+        peer.receiverTargets = m_targets.Of(peer.deviceId);
+        peer.pushAllowed = false;
+    }
+    return peers;
 }
 
 RemotePairingState RemoteHostModule::Pairing() const
@@ -208,10 +235,45 @@ void RemoteHostModule::HandlePairSignal(const std::string& from, const std::stri
 void RemoteHostModule::OnMessage(const std::string& peerId, const std::string& text)
 {
     const auto message = signaling::Read<signaling::Envelope>(text);
+    if (message && OnPushMessage(peerId, message->type, text))
+    {
+        return;
+    }
     if (message && !m_source.HandleMessage(peerId, message->type, text))
     {
         Log::Debug(LogCategory::Remote, "unhandled {} from client {}", message->type, peerId.substr(0, 8));
     }
+}
+
+// What a client tells about pushing to it: its targets, a request's
+// result, the pushed playback's status.
+bool RemoteHostModule::OnPushMessage(const std::string& peerId, const std::string& type, const std::string& text)
+{
+    if (type == "receiverTargets")
+    {
+        if (const auto message = signaling::Read<ReceiverTargetsMessage>(text))
+        {
+            Log::Info(LogCategory::Remote, "client {} offers {} devices to play on", NameOf(peerId),
+                message->targets.size());
+            m_targets.Set(peerId, NameOf(peerId), message->targets);
+            m_callbacks.onChanged();
+        }
+        return true;
+    }
+    if (type == "castStatus")
+    {
+        if (auto status = signaling::Read<CastStatusMessage>(text))
+        {
+            m_targets.SetStatus(peerId, std::move(*status));
+        }
+        return true;
+    }
+    if (type == "castRequestResult")
+    {
+        m_push.HandleResult(peerId, text);
+        return true;
+    }
+    return false;
 }
 
 void RemoteHostModule::OnFrame(const std::string& peerId, const std::string& bytes)
@@ -238,13 +300,16 @@ void RemoteHostModule::OnLinkDown(const std::string& peerId)
 {
     Log::Info(LogCategory::Remote, "forwarding for client {} closed", peerId.substr(0, 8));
     m_adapters.erase(peerId);
+    m_push.OnLinkDown(peerId);
+    m_targets.Forget(peerId);
+    m_callbacks.onChanged();
 }
 
 void RemoteHostModule::Notice(
     const std::string& code, const std::string& peerId, const std::string& reason, const std::string& file)
 {
     m_callbacks.onNotice(
-        {.code = code, .peer = peerId.empty() ? "" : NameOf(peerId), .reason = reason, .file = file, .items = {}});
+        {.code = code, .peer = peerId.empty() ? "" : NameOf(peerId), .reason = reason, .file = file, .items = {}, .device = {}});
 }
 
 RemoteSource::Callbacks RemoteHostModule::SourceCallbacks()

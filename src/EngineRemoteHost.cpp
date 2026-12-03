@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <fstream>
 
 #include <glaze/glaze.hpp>
 
@@ -125,6 +126,18 @@ std::optional<std::string> EngineRemoteHost::ServerUrl()
         return std::nullopt;
     }
     return std::format("http://{}:{}", status.ip, status.port);
+}
+
+bool EngineRemoteHost::WriteDirectProbe(const std::string& streamId, const std::string& value)
+{
+    const auto fileRecord = StreamManager::GetInstance().FindStream(streamId);
+    if (!fileRecord)
+    {
+        return false;
+    }
+    std::ofstream file(fileRecord->getStreamFolder() / "direct-probe.txt", std::ios::binary | std::ios::trunc);
+    file << value;
+    return static_cast<bool>(file.flush());
 }
 
 std::string EngineRemoteHost::CurrentStreamFastHash()

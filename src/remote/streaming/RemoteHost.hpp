@@ -45,6 +45,11 @@ class RemoteHost
     // "http://<ip>:<port>" while the HTTP server listens.
     virtual std::optional<std::string> ServerUrl() = 0;
 
+    // Writes value as direct-probe.txt into streamId's folder, so it's
+    // served at /stream/<streamId>/direct-probe.txt; false when streamId
+    // isn't the current stream or the file can't be written.
+    virtual bool WriteDirectProbe(const std::string& streamId, const std::string& value) = 0;
+
     // The library file the current stream plays; empty when none.
     virtual std::string CurrentStreamFastHash() = 0;
 

@@ -36,6 +36,25 @@ struct SessionTimings
 
     // The same notice isn't shown again within this.
     std::chrono::milliseconds noticeRepeatWindow{30000};
+
+    // A TV loaded with a peer's stream straight from the peer that shows
+    // no progress within this is reloaded through the relay.
+    std::chrono::milliseconds directStallTimeout{15000};
+};
+
+// A playback a paired Mango pushed to this one (see
+// docs/scope/peer-push-scope.md), as Session::PeerPlayback reports it.
+// state: "loading", "playing", "paused", "buffering", "idle", "ended" or
+// "error".
+struct PushedPlayback
+{
+    std::string receiverId;
+    std::string entryId;
+    std::string state = "idle";
+    double positionSeconds = 0.0;
+    double durationSeconds = 0.0;
+    int audioTrackId = -1;
+    int subtitleTrackId = -1;
 };
 
 // The app-level state and flows both native apps and the CLI share (see
@@ -58,6 +77,11 @@ class Session
     // Reads settings and the library, finds devices and starts polling.
     // Call after Engine::Start. A second call does nothing.
     void Start();
+
+    // After Start: waits until it has run, so the parts hold the settings
+    // and library it read rather than the defaults. False when timeout
+    // passed first. Blocks; not from a change handler.
+    bool WaitUntilStarted(std::chrono::milliseconds timeout);
 
     // Stops polling and every worker; commands are ignored afterwards.
     // Waits for a cast command in flight (up to its timeout).
@@ -86,8 +110,12 @@ class Session
     void RefreshDevices();
     void SelectDevice(const std::string& receiverId);
 
-    // macOS: offer AirPlay (played by the app's own player) as a device.
-    void SetAirPlayAvailable(bool available);
+    // The app's own player as a device, played over HLS (see
+    // docs/scope/local-player-scope.md): kind "airplay" on macOS (name
+    // "AirPlay"), "local" on Windows ("This PC") and the Linux desktop app
+    // ("This computer"). Its receiverId is the kind. An empty kind takes it
+    // away.
+    void SetLocalPlayerAvailable(const std::string& kind, const std::string& name);
 
     // Playback. Play starts fastHash on the selected device, from its resume
     // point unless startSeconds says otherwise. sectionId is the library
@@ -121,18 +149,47 @@ class Session
     void CancelAutoplay();
     void PlayNextNow();
 
-    // AirPlay (macOS): the app's player reports its position every couple
-    // of seconds, and once more with ended when it played to the end.
+    // The app's own player (SetLocalPlayerAvailable) reports its position
+    // every couple of seconds, and once more with ended when it played to
+    // the end.
     void ReportLocalPlayback(double positionSeconds, bool ended);
 
     // The app's player was closed.
     void LocalPlayerClosed();
+
+    // ---- Pushing from a paired Mango (remote streaming on B; see
+    // docs/scope/peer-push-scope.md, section 6)
+
+    // peerId's push: plays entryId (its library, "remote:<peer>:…") on
+    // receiverId as this side's own Play would, marked as started by
+    // peerId. Refused ("busy") while this side's user, or another peer,
+    // plays something. done gets "" once the stream is handed to the
+    // device, else the error; on the session thread.
+    void PlayForPeer(const std::string& peerId, const std::string& receiverId, const std::string& entryId,
+        double startSeconds, const TrackRequest& tracks, std::function<void(const std::string& error)> done);
+
+    // Only while peerId's push is what plays: "play", "pause", "seek"
+    // (seconds), "stop"; and its subtitle.
+    void ControlForPeer(const std::string& peerId, const std::string& action, double seconds);
+    void SetSubtitleForPeer(const std::string& peerId, int subtitleTrackId);
+
+    // peerId's pushed playback, std::nullopt once there's none (this
+    // side's user took over). Any thread.
+    [[nodiscard]] std::optional<PushedPlayback> PeerPlayback(const std::string& peerId) const;
 
     // Settings: the engine's setters, which also tell every UI.
     void SetVideoTranscodeMode(const std::string& mode);
     void SetEncodingPreset(const std::string& preset);
     void SetAutoplayNextInFolder(bool enabled);
     void SetListenOnlyWhileStreaming(bool enabled);
+    // "Share library with TVs (DLNA)": applies right away.
+    void SetDlnaServerEnabled(bool enabled);
+    // Whether this Mango's own device list has a kind: "chromecast" and
+    // "dlna" (searched for, or not at all), "localPlayer" (the app's own
+    // player). Off hides that kind's devices now, also from paired Mangos;
+    // on searches again. Paired Mangos' devices aren't affected. Unknown
+    // kinds are ignored.
+    void SetDeviceKindEnabled(const std::string& kind, bool enabled);
 
     // Debug-level log lines; applies at the next launch.
     void SetLogDebug(bool enabled);

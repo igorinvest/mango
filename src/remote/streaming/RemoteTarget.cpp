@@ -328,18 +328,7 @@ std::optional<std::string> CheckEncoding(const InitiateEncoding& encoding)
     return std::nullopt;
 }
 
-std::optional<PlaylistType> ReadPlaylist(const std::string& playlist)
-{
-    if (playlist == "dash")
-    {
-        return PlaylistType::DASH;
-    }
-    if (playlist == "hls")
-    {
-        return PlaylistType::HLS;
-    }
-    return std::nullopt;
-}
+std::optional<PlaylistType> ReadPlaylist(const std::string& playlist) { return PlaylistTypes::FromKey(playlist); }
 
 // A's built-in encoding defaults, with B's values for the chosen preset.
 EncodingDefaults EncodingFor(EncodingPresetId preset, const InitiateEncoding& encoding)
@@ -387,7 +376,7 @@ std::expected<StreamTarget, std::string> ToStreamTarget(const InitiateTarget& ta
 InitiateTarget Describe(const StreamTarget& target, const EncodingDefaults& encoding)
 {
     const auto& preset = encoding.Preset(target.preset);
-    return {.playlist = target.playlist == PlaylistType::HLS ? "hls" : "dash",
+    return {.playlist = std::string(PlaylistTypes::Key(target.playlist)),
         .preset = EncodingPresetSetting::ToString(target.preset),
         .mode = VideoTranscodeModeSetting::ToString(target.mode),
         .videoCapabilities = target.profile.videoCapabilities,

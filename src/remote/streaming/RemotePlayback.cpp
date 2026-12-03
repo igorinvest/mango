@@ -200,6 +200,29 @@ std::optional<std::string> RemotePlayback::FindByStream(const std::string& peerI
     return std::nullopt;
 }
 
+std::optional<std::string> RemotePlayback::FindByDirectStream(
+    const std::string& directUrl, const std::string& streamId) const
+{
+    std::lock_guard lock(m_mutex);
+    for (const auto& [entryId, stream] : m_streams)
+    {
+        if (!stream.directUrl.empty() && stream.directUrl == directUrl && stream.streamId == streamId)
+        {
+            return entryId;
+        }
+    }
+    return std::nullopt;
+}
+
+void RemotePlayback::SetDirectUrl(const std::string& entryId, const std::string& directUrl)
+{
+    std::lock_guard lock(m_mutex);
+    if (const auto found = m_streams.find(entryId); found != m_streams.end())
+    {
+        found->second.directUrl = directUrl;
+    }
+}
+
 void RemotePlayback::Started(const std::string& entryId, double startSeconds)
 {
     std::string peerId;
@@ -298,7 +321,10 @@ void RemotePlayback::Remember(const std::string& entryId, const std::string& pee
         .lastPosition = std::nullopt,
         .stoppedByUser = false,
         .endSent = false,
-        .transcode = std::nullopt};
+        .transcode = std::nullopt,
+        .offeredDirectUrl = result.directUrl,
+        .directProbe = result.directProbe,
+        .directUrl = {}};
 }
 
 void RemotePlayback::SendToPeer(const std::string& peerId, std::string text)

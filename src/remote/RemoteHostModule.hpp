@@ -11,6 +11,8 @@
 #include "link/PeerConnections.hpp"
 #include "pairing/PairingManager.hpp"
 #include "pairing/PeerStore.hpp"
+#include "push/PeerTargets.hpp"
+#include "push/PushSender.hpp"
 #include "streaming/RemoteHost.hpp"
 #include "streaming/RemoteSource.hpp"
 
@@ -65,6 +67,16 @@ class RemoteHostModule final : public SignalingModule
     [[nodiscard]] RemotePairingState Pairing() const;
     [[nodiscard]] std::size_t Count() const;
     [[nodiscard]] std::string NameOf(const std::string& deviceId) const;
+    [[nodiscard]] bool Has(const std::string& deviceId) const;
+
+    // A client paired on the local network (see LocalNetwork): saved like
+    // one paired with an invite.
+    void AddPaired(PairedPeer peer);
+
+    // Pushing this library's videos to clients' devices (see
+    // docs/scope/peer-push-scope.md). Any thread.
+    [[nodiscard]] PeerTargets& Targets() { return m_targets; }
+    [[nodiscard]] PushSender& Push() { return m_push; }
 
     void OnSignalingReady() override;
     void OnSignalingLost() override;
@@ -77,6 +89,7 @@ class RemoteHostModule final : public SignalingModule
     void CreateConnections(const ModuleSetup& setup);
 
     void OnMessage(const std::string& peerId, const std::string& text);
+    [[nodiscard]] bool OnPushMessage(const std::string& peerId, const std::string& type, const std::string& text);
     void OnFrame(const std::string& peerId, const std::string& bytes);
     void OnLinkUp(const std::string& peerId, std::shared_ptr<LinkTransport> transport);
     void OnLinkDown(const std::string& peerId);
@@ -88,6 +101,8 @@ class RemoteHostModule final : public SignalingModule
     SessionThread& m_thread;
     ModuleCallbacks m_callbacks;
     RemoteSource m_source;
+    PeerTargets m_targets;
+    PushSender m_push;
 
     // Made by Load.
     std::unique_ptr<PeerStore> m_clients;

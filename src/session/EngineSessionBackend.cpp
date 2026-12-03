@@ -1,5 +1,7 @@
 #include "EngineSessionBackend.hpp"
 
+#include "remote/RemoteStreaming.hpp"
+
 #include <glaze/glaze.hpp>
 
 #include "configuration/Settings.hpp"
@@ -20,6 +22,24 @@ namespace
 
 constexpr auto kLogDebugKey = "logDebug";
 constexpr auto kShowSystemNotificationsKey = "showSystemNotifications";
+constexpr auto kSearchChromecastKey = "searchChromecast";
+constexpr auto kSearchDlnaKey = "searchDlna";
+constexpr auto kShowLocalPlayerKey = "showLocalPlayer";
+
+// settings.json's key for a device kind's switch; nullptr for none.
+const char* DeviceKindKey(const std::string& kind)
+{
+    if (kind == "chromecast")
+    {
+        return kSearchChromecastKey;
+    }
+    if (kind == "dlna")
+    {
+        return kSearchDlnaKey;
+    }
+    return kind == "localPlayer" ? kShowLocalPlayerKey : nullptr;
+}
+const std::string kUnreachable = "Unreachable";
 
 // Engine's JSON into T; a default T when it doesn't parse.
 template <typename T>
@@ -42,7 +62,7 @@ NoticeParams RemoteNoticeParams(const RemoteNotice& notice)
 
     NoticeParams params;
     for (const auto& [name, value] : {std::pair<const char*, const std::string&>{"peer", notice.peer},
-             {"reason", notice.reason}, {"file", notice.file}, {"items", items}})
+             {"reason", notice.reason}, {"file", notice.file}, {"items", items}, {"device", notice.device}})
     {
         if (!value.empty())
         {
@@ -54,7 +74,7 @@ NoticeParams RemoteNoticeParams(const RemoteNotice& notice)
 
 }  // namespace
 
-EngineSessionBackend::EngineSessionBackend(Engine& engine) : m_engine(engine) {}
+EngineSessionBackend::EngineSessionBackend(Engine& engine) : m_engine(engine), m_receivers(engine) {}
 
 EngineSessionBackend::~EngineSessionBackend() = default;
 
@@ -105,6 +125,10 @@ SettingsState EngineSessionBackend::ReadSettings()
         .encodingPreset = m_engine.GetEncodingPreset(),
         .autoplayNextInFolder = m_engine.GetAutoplayNextInFolder(),
         .listenOnlyWhileStreaming = m_engine.GetListenOnlyWhileStreaming(),
+        .dlnaServerEnabled = m_engine.GetDlnaServerEnabled(),
+        .searchChromecast = Settings::GetBoolSetting(kSearchChromecastKey).value_or(true),
+        .searchDlna = Settings::GetBoolSetting(kSearchDlnaKey).value_or(true),
+        .showLocalPlayer = Settings::GetBoolSetting(kShowLocalPlayerKey).value_or(true),
         .librarySortOrder = ReadSessionSetting("librarySortOrder").value_or("dateAdded"),
         .logDebug = Settings::GetBoolSetting(kLogDebugKey).value_or(false),
         .showSystemNotifications = Settings::GetBoolSetting(kShowSystemNotificationsKey).value_or(true),
@@ -131,6 +155,16 @@ void EngineSessionBackend::SetEncodingPreset(const std::string& preset) { m_engi
 void EngineSessionBackend::SetAutoplayNextInFolder(bool enabled) { m_engine.SetAutoplayNextInFolder(enabled); }
 
 void EngineSessionBackend::SetListenOnlyWhileStreaming(bool enabled) { m_engine.SetListenOnlyWhileStreaming(enabled); }
+
+void EngineSessionBackend::SetDlnaServerEnabled(bool enabled) { m_engine.SetDlnaServerEnabled(enabled); }
+
+void EngineSessionBackend::SetDeviceKindEnabled(const std::string& kind, bool enabled)
+{
+    if (const auto* key = DeviceKindKey(kind))
+    {
+        Settings::SetBoolSetting(key, enabled);
+    }
+}
 
 void EngineSessionBackend::SetLogDebug(bool enabled) { Settings::SetBoolSetting(kLogDebugKey, enabled); }
 
@@ -222,50 +256,72 @@ void EngineSessionBackend::NotifyStoppedByUser(const std::string& fastHash)
     m_engine.NotifyPlaybackStoppedByUser(fastHash);
 }
 
-CastDiscoveryResult EngineSessionBackend::DiscoverDevices()
+std::optional<std::string> EngineSessionBackend::FallBackToRelay(
+    const std::string& fastHash, const std::string& deviceKey)
 {
-    CastDiscoveryResult failed;
-    failed.succeeded = false;
-    return Parse<CastDiscoveryResult>(m_engine.DiscoverCastDevicesJson(), failed);
+    auto serverUrl = m_engine.FallBackToRelay(fastHash, deviceKey);
+    return serverUrl.empty() ? std::nullopt : std::optional(std::move(serverUrl));
 }
 
-CastPlaybackStatus EngineSessionBackend::QueryStatus(const CastDevice& device)
+ReceiverDiscovery EngineSessionBackend::DiscoverDevices(const std::vector<std::string>& kinds)
 {
+    return m_receivers.Scan(kinds);
+}
+
+std::vector<ReceiverDevice> EngineSessionBackend::PeerTargetDevices() { return m_receivers.PeerDevices(); }
+
+CastPlaybackStatus EngineSessionBackend::QueryStatus(const ReceiverDevice& device)
+{
+    if (auto* receiver = m_receivers.For(device.kind))
+    {
+        return receiver->QueryStatus(device);
+    }
     CastPlaybackStatus unreachable;
     unreachable.state = "Unreachable";
-    return Parse<CastPlaybackStatus>(m_engine.QueryCastPlaybackStatusJson(device.ipAddress, device.port), unreachable);
+    return unreachable;
 }
 
-std::string EngineSessionBackend::Play(const CastDevice& device)
+std::string EngineSessionBackend::Play(const ReceiverDevice& device)
 {
-    return m_engine.PlayCastDevice(device.ipAddress, device.port);
+    auto* receiver = m_receivers.For(device.kind);
+    return receiver ? receiver->Play(device) : kUnreachable;
 }
 
-std::string EngineSessionBackend::Pause(const CastDevice& device)
+std::string EngineSessionBackend::Pause(const ReceiverDevice& device)
 {
-    return m_engine.PauseCastDevice(device.ipAddress, device.port);
+    auto* receiver = m_receivers.For(device.kind);
+    return receiver ? receiver->Pause(device) : kUnreachable;
 }
 
-std::string EngineSessionBackend::Stop(const CastDevice& device)
+std::string EngineSessionBackend::Stop(const ReceiverDevice& device)
 {
-    return m_engine.StopCastDevice(device.ipAddress, device.port);
+    auto* receiver = m_receivers.For(device.kind);
+    return receiver ? receiver->Stop(device) : kUnreachable;
 }
 
-std::string EngineSessionBackend::Seek(const CastDevice& device, double positionSeconds)
+std::string EngineSessionBackend::Seek(const ReceiverDevice& device, double positionSeconds)
 {
-    return m_engine.SeekCastDevice(device.ipAddress, device.port, positionSeconds);
+    auto* receiver = m_receivers.For(device.kind);
+    return receiver ? receiver->Seek(device, positionSeconds) : kUnreachable;
 }
 
-std::string EngineSessionBackend::Load(const CastDevice& device, const CastLoadRequest& request)
+std::string EngineSessionBackend::SetSubtitleTrack(const ReceiverDevice& device, const std::string& fastHash, int index)
 {
-    return m_engine.LoadCastDevice(device.ipAddress, device.port, request.contentUrl, request.contentType,
-        request.title, request.fastHash, request.subtitleTracksJson, request.activeSubtitleTrackIndex,
-        request.startTimeSeconds);
+    auto* receiver = m_receivers.For(device.kind);
+    return receiver ? receiver->SetSubtitleTrack(device, fastHash, index) : kUnreachable;
 }
 
-std::string EngineSessionBackend::SetSubtitleTrack(const CastDevice& device, const std::string& fastHash, int index)
+std::string EngineSessionBackend::Load(const ReceiverDevice& device, const ReceiverLoadRequest& request)
 {
-    return m_engine.SetCastSubtitleTrack(device.ipAddress, device.port, fastHash, index);
+    auto* receiver = m_receivers.For(device.kind);
+    return receiver ? receiver->Load(device, request) : kUnreachable;
+}
+
+std::string EngineSessionBackend::AskToPlay(
+    const ReceiverDevice& device, const std::string& fastHash, double startSeconds, const TrackRequest& tracks)
+{
+    auto* receiver = m_receivers.For(device.kind);
+    return receiver ? receiver->AskToPlay(device, fastHash, startSeconds, tracks) : std::string("unavailable");
 }
 
 }  // namespace mango

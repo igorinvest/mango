@@ -23,8 +23,12 @@ std::vector<TestCase> ForwardingTestCases();
 std::vector<TestCase> TrackSelectionTestCases();
 // tests/FFmpegInstallTests.cpp
 std::vector<TestCase> FFmpegInstallTestCases();
+// tests/LanRemoteTests.cpp: direct playback, local pairing and push.
+std::vector<TestCase> LanRemoteTestCases();
 // tests/EncoderOptionTests.cpp
 std::vector<TestCase> EncoderOptionTestCases();
+// tests/DlnaTests.cpp
+std::vector<TestCase> DlnaTestCases();
 #if defined(__linux__)
 // tests/ControlTests_Linux.cpp
 std::vector<TestCase> ControlTestCases();

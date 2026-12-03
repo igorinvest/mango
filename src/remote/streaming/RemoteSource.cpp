@@ -5,6 +5,7 @@
 
 #include "../../log/Log.hpp"
 #include "../../server/RequestGuard.hpp"
+#include "../identity/Crypto.hpp"
 #include "../signaling/SignalingMessages.hpp"
 #include "RemoteTarget.hpp"
 
@@ -21,6 +22,9 @@ constexpr std::string_view kCoverPrefix = "/library-cover/";
 constexpr std::uintmax_t kMaxCoverBytes = 16 * 1024 * 1024;
 
 constexpr std::chrono::seconds kStatusInterval{1};
+
+// 128 bits: can't be guessed by another device at the same address.
+constexpr std::size_t kDirectProbeBytes = 16;
 
 std::optional<std::string> ReadFile(const std::filesystem::path& path)
 {
@@ -166,7 +170,25 @@ InitiateResult RemoteSource::Start(RemoteHost& host, const InitiateRequest& requ
     result.hasCover = hosted.hasCover;
     result.audioTrackId = initiation.audioTrackId;
     result.subtitleTrackId = initiation.subtitleTrackId;
+    if (result.success)
+    {
+        OfferDirect(host, initiation, result);
+    }
     return result;
+}
+
+// A TV on this network may fetch the stream from here instead of through
+// B's relay: B checks the probe before it hands the TV this address.
+void RemoteSource::OfferDirect(RemoteHost& host, const StreamInitiation& initiation, InitiateResult& result)
+{
+    const auto probe = Crypto::ToHex(Crypto::RandomBytes(kDirectProbeBytes));
+    if (initiation.serverUrl.empty() || !host.WriteDirectProbe(initiation.streamId, probe))
+    {
+        Log::Info(LogCategory::Remote, "no direct address offered for {}", initiation.streamId);
+        return;
+    }
+    result.directUrl = initiation.serverUrl;
+    result.directProbe = probe;
 }
 
 void RemoteSource::OnStarted(

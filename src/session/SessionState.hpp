@@ -120,8 +120,11 @@ struct LibraryState
 
 // "transcode": TranscodeStatus (see Engine.hpp).
 
-// A receiver the app can pick. kind is "chromecast" or "airplay"; receiverId is
-// "<ip>:<port>" for a Chromecast and "airplay" for AirPlay.
+// A receiver the app can pick. kind is a device's ("chromecast", "peer"; see
+// ReceiverDevice), or the app's own player: "airplay" (macOS) or "local"
+// (Windows, Linux). receiverId is "<ip>:<port>" for a Chromecast,
+// "peer:<peerId>:<targetId>" for a paired Mango's device, and the kind for
+// the app's player.
 struct SessionDevice
 {
     std::string receiverId;
@@ -131,8 +134,8 @@ struct SessionDevice
     int port = 0;
 };
 
-// "devices": the discovered Chromecasts, then AirPlay when the app offers
-// it (see Session::SetAirPlayAvailable). selectedReceiverId is "" when nothing is
+// "devices": the discovered Chromecasts, then the app's own player when it
+// offers one (see Session::SetLocalPlayerAvailable). selectedReceiverId is "" when nothing is
 // selected.
 struct DevicesState
 {
@@ -147,16 +150,19 @@ struct DevicesState
 //
 // state: "none" (nothing started, no TV status), "starting" (the stream is
 // being prepared), "loading" (sent to the TV, waiting for its answer),
-// "buffering", "playing", "paused", "idle", "unreachable", or "local" (an
-// AirPlay player in the app). tvState is the TV's own state, "" without a
+// "buffering", "playing", "paused", "idle", "unreachable", or "local" (the
+// app's own player: AirPlay on macOS, the player window on Windows and
+// Linux). tvState is the TV's own state, "" without a
 // status.
 //
 // startWait*UnixMs: while a fresh conversion gets its head start before the
 // stream is handed over (0 otherwise), for a progress bar.
 //
-// localStreamUrl: the HLS stream an AirPlay player plays, from
+// localStreamUrl: the HLS stream the app's own player plays, from
 // localStartSeconds. localPlaybackId changes with each new one, so the
-// player loads it even when it's the same file again.
+// player loads it even when it's the same file again. localFullScreen: a
+// paired Mango pushed it (see docs/scope/peer-push-scope.md), so the player
+// opens full screen on its own.
 //
 // shouldPreventSleep: something is being served or about to be; the app
 // keeps the computer awake while it's set.
@@ -181,6 +187,13 @@ struct NowPlayingState
     std::string localStreamUrl;
     double localStartSeconds = 0.0;
     std::uint64_t localPlaybackId = 0;
+    bool localFullScreen = false;
+    // A paired Mango controls the pushed playback in the app's player:
+    // localCommand "play", "pause", "seek" (to localCommandSeconds) or
+    // "stop", applied once per localCommandId.
+    std::uint64_t localCommandId = 0;
+    std::string localCommand;
+    double localCommandSeconds = 0.0;
     bool shouldPreventSleep = false;
 };
 
@@ -204,6 +217,14 @@ struct SettingsState
     std::string encodingPreset = "1080p";
     bool autoplayNextInFolder = true;
     bool listenOnlyWhileStreaming = true;
+    // "Share library with TVs (DLNA)", see Engine::GetDlnaServerEnabled.
+    bool dlnaServerEnabled = false;
+    // What this Mango's own device list looks for (Session::
+    // SetDeviceKindEnabled): Chromecasts, DLNA TVs, and the app's own
+    // player. A paired Mango's devices are always listed.
+    bool searchChromecast = true;
+    bool searchDlna = true;
+    bool showLocalPlayer = true;
     std::string librarySortOrder = "dateAdded";
 
     // Debug-level log lines (applies at the next launch).

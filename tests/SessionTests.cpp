@@ -10,6 +10,7 @@
 #include "FakeSessionBackend.hpp"
 #include "TestCheck.hpp"
 #include "session/ChangeNotifier.hpp"
+#include "session/DirectFallbackWatch.hpp"
 #include "session/FolderAutoplay.hpp"
 #include "session/LibrarySections.hpp"
 #include "session/NoticeList.hpp"
@@ -75,6 +76,7 @@ SessionTimings FastTimings()
         .libraryRefreshInterval = 5ms,
         .streamReadyPollInterval = 5ms,
         .autoplayCountdown = 150ms,
+        .directStallTimeout = 300ms,
     };
 }
 
@@ -454,10 +456,67 @@ void DeviceSelectionIsRemembered()
     f.session->SelectDevice("1.2.3.4:1");
     std::this_thread::sleep_for(30ms);
     Check(f.Devices().selectedReceiverId.empty(), "an unknown device isn't selected");
-    f.session->SetAirPlayAvailable(true);
+    f.session->SetLocalPlayerAvailable("airplay", "AirPlay");
     f.session->RefreshDevices();
     Check(WaitUntil([&] { return f.Devices().devices.size() == 2 && f.Devices().selectedReceiverId == kDevice; }),
         "rediscovery picks the last used device, AirPlay is listed");
+}
+
+// Windows and Linux: "This PC" plays over HLS with its own device key, and
+// reports like AirPlay.
+void LocalPlayerPlaysHls()
+{
+    Fixture f;
+    f.session->SetLocalPlayerAvailable("local", "This PC");
+    Check(WaitUntil([&] { return f.Devices().devices.size() == 2; }), "This PC is listed");
+    Check(f.Devices().devices.back().receiverId == "local" && f.Devices().devices.back().name == "This PC",
+        "as kind local");
+    f.session->SelectDevice("local");
+    Check(WaitUntil([&] { return f.Devices().selectedReceiverId == "local"; }), "selected");
+
+    f.session->Play("h1", kFolderSection);
+#if defined(_WIN32)
+    const std::string key = "local:windows";
+#else
+    const std::string key = "local:linux";
+#endif
+    Check(WaitUntil([&] { return f.HasCall("initiate h1 audio=auto sub=auto hls device=" + key); }),
+        "HLS with the local player's key");
+    Check(WaitUntil([&] { return !f.NowPlaying().localStreamUrl.empty(); }), "the player gets the stream");
+    Check(f.NowPlaying().target == "local" && f.NowPlaying().state == "local" && !f.NowPlaying().localFullScreen,
+        "now playing on the local player, not full screen");
+
+    f.session->ReportLocalPlayback(200, false);
+    Check(WaitUntil([&] { return f.HasCall("report h1 200"); }), "progress reported");
+
+    f.session->SetLocalPlayerAvailable("", "");
+    Check(WaitUntil([&] { return f.Devices().devices.size() == 1 && f.Devices().selectedReceiverId == kDevice; }),
+        "taken away: back to the TV");
+}
+
+// The settings' device switches: a kind switched off leaves the list (and
+// the selection moves on), isn't searched for, and comes back when on.
+void DeviceKindsCanBeSwitchedOff()
+{
+    Fixture f;
+    f.session->SetLocalPlayerAvailable("local", "This PC");
+    Check(WaitUntil([&] { return f.Devices().devices.size() == 2; }), "the TV and This PC are listed");
+
+    f.session->SetDeviceKindEnabled("chromecast", false);
+    Check(WaitUntil([&] { return f.Devices().devices.size() == 1 && f.Devices().selectedReceiverId == "local"; }),
+        "Chromecast off: the TV leaves, This PC is picked");
+    Check(!f.Settings().searchChromecast, "saved in the settings");
+    f.session->RefreshDevices();
+    std::this_thread::sleep_for(30ms);
+    Check(f.Devices().devices.size() == 1, "a rescan doesn't bring it back");
+
+    f.session->SetDeviceKindEnabled("localPlayer", false);
+    Check(WaitUntil([&] { return f.Devices().devices.empty() && f.Devices().selectedReceiverId.empty(); }),
+        "This PC off too: nothing to pick");
+
+    f.session->SetDeviceKindEnabled("chromecast", true);
+    Check(WaitUntil([&] { return f.Devices().devices.size() == 1 && f.Devices().selectedReceiverId == kDevice; }),
+        "Chromecast on: found again and picked");
 }
 
 // The selected TV's TXT id picks its entry in device-profiles.json.
@@ -465,17 +524,35 @@ void StreamStartCarriesDeviceKey()
 {
     Fixture f;
     f.session->Play("h1", kFolderSection);
-    Check(WaitUntil([&] { return f.HasCall("initiate h1 audio=auto sub=auto"); }), "a TV without an id has no key");
+    Check(WaitUntil([&] { return f.HasCall("initiate h1 audio=auto sub=auto"); }), "a TV without a key starts without one");
 
     {
         auto lock = f.fake->Lock();
-        f.fake->devices[0].castId = "abc";
+        f.fake->devices[0].profileKey = "chromecast:abc";
     }
     f.session->RefreshDevices();
     std::this_thread::sleep_for(50ms);
     f.session->Play("h2", kFolderSection);
     Check(WaitUntil([&] { return f.HasCall("initiate h2 audio=auto sub=auto device=chromecast:abc"); }),
         "the TV's key is passed to the stream start");
+}
+
+// The session takes how to play from the device, not from its kind: a
+// kind it has never heard of plays like a Chromecast when it says so.
+void AnyDeviceKindPlays()
+{
+    Fixture f;
+    {
+        auto lock = f.fake->Lock();
+        f.fake->devices = {{.receiverId = "tv-1", .kind = "otherkind", .name = "Other TV", .profileKey = "otherkind:1"}};
+    }
+    f.session->RefreshDevices();
+    Check(WaitUntil([&] { return f.Devices().selectedReceiverId == "tv-1"; }), "the other kind is listed and picked");
+
+    f.session->Play("h1", kFolderSection);
+    Check(WaitUntil([&] { return f.HasCall("load h1 start=120 sub=-1"); }), "loaded on it");
+    Check(f.HasCall("initiate h1 audio=auto sub=auto device=otherkind:1"), "with its own device key");
+    Check(WaitUntil([&] { return f.NowPlaying().target == "otherkind"; }), "now playing names its kind");
 }
 
 // ---- Chosen tracks (docs/scope/track-selection-scope.md, section 3) --------
@@ -637,6 +714,179 @@ void AppSettingsCommands()
         "both show in the settings part");
 }
 
+// ---- Direct playback's fallback ---------------------------------------------
+
+CastPlaybackStatus Status(const std::string& state, const std::string& fastHash, double position,
+    const std::string& idleReason = "")
+{
+    return CastPlaybackStatus{.state = state, .currentTimeSeconds = position, .fastHash = fastHash, .idleReason = idleReason};
+}
+
+void DirectWatchVerdicts()
+{
+    using Watch = DirectFallbackWatch;
+    const auto t0 = Watch::Clock::now();
+    Watch watch(15s);
+
+    Check(watch.OnStatus(Status("Idle", "", 0, "ERROR"), t0) == Watch::Verdict::Watching, "not armed: nothing");
+
+    watch.Arm("r1", 40, t0);
+    Check(watch.OnStatus(Status("Buffering", "r1", 40), t0 + 1s) == Watch::Verdict::Watching, "first position");
+    Check(watch.OnStatus(Status("Playing", "r1", 44), t0 + 5s) == Watch::Verdict::Playing, "it moved: plays");
+    Check(!watch.IsArmed(), "done watching");
+
+    watch.Arm("r1", 40, t0);
+    Check(watch.OnStatus(Status("Idle", "", 0, "ERROR"), t0 + 1s) == Watch::Verdict::FallBack, "load error");
+    Check(watch.ResumeSeconds() == 40, "resumes at the load's start");
+
+    watch.Arm("r1", 40, t0);
+    (void)watch.OnStatus(Status("Buffering", "r1", 41), t0 + 1s);
+    Check(watch.OnStatus(Status("Buffering", "r1", 41), t0 + 10s) == Watch::Verdict::Watching, "still buffering");
+    Check(watch.OnStatus(Status("Buffering", "r1", 41), t0 + 16s) == Watch::Verdict::FallBack, "stalled");
+    Check(watch.ResumeSeconds() == 41, "resumes where it got to");
+
+    watch.Arm("r1", 0, t0);
+    Check(watch.OnStatus(Status("Playing", "other", 10), t0 + 1s) == Watch::Verdict::Watching, "another file");
+    Check(watch.OnStatus(Status("Paused", "r1", 0), t0 + 2s) == Watch::Verdict::Watching, "paused isn't progress");
+}
+
+void DirectLoadFallsBackToRelay()
+{
+    Fixture f;
+    {
+        auto lock = f.fake->Lock();
+        f.fake->directServerUrl = "http://10.0.0.9:8080";
+    }
+    f.SetTv("Idle", "", 0);
+    f.session->Play("h1", kFolderSection);
+    Check(WaitUntil([&] { return f.HasCall("url http://10.0.0.9:8080/stream/s-h1/index.mpd"); }),
+        "the TV gets the peer's own address");
+
+    f.SetTv("Idle", "", 0, "ERROR");
+    Check(WaitUntil([&] { return f.fake->CountCalls("relay h1") > 0; }), "a load error asks for the relay");
+    Check(WaitUntil([&] { return f.HasCall("url http://10.0.0.2:8080/remote/peer/stream/s-h1/index.mpd"); }),
+        "reloaded through the relay");
+    Check(f.fake->CountCalls("load h1 start=120") == 2, "at the same position");
+
+    std::this_thread::sleep_for(500ms);
+    Check(f.fake->CountCalls("relay h1") == 1, "once per playback");
+}
+
+void DirectLoadThatPlaysStays()
+{
+    Fixture f;
+    {
+        auto lock = f.fake->Lock();
+        f.fake->directServerUrl = "http://10.0.0.9:8080";
+    }
+    f.session->Play("h1", kFolderSection);
+    WaitUntil([&] { return f.fake->CountCalls("load h1") > 0; });
+    f.SetTv("Playing", "h1", 120);
+    std::this_thread::sleep_for(100ms);
+    f.SetTv("Playing", "h1", 125);
+    std::this_thread::sleep_for(500ms);
+    Check(f.fake->CountCalls("relay h1") == 0, "playing direct: no fallback");
+}
+
+// ---- Pushing ---------------------------------------------------------------------
+
+const std::string kPeerDevice = "peer:" + std::string(64, 'b') + ":10.0.0.9:8009";
+
+mango::ReceiverDevice PeerDevice()
+{
+    return {.receiverId = kPeerDevice, .kind = "peer", .name = "Mum's TV · Mum's PC", .start = mango::ReceiverStart::AskPeer};
+}
+
+// On A: a paired Mango's TV is a device; Play asks that Mango, and its end
+// starts the next episode there.
+void PushToPeerDevice()
+{
+    Fixture f;
+    {
+        auto lock = f.fake->Lock();
+        f.fake->peerDevices = {PeerDevice()};
+    }
+    Check(WaitUntil([&] { return f.Devices().devices.size() == 2; }), "the peer's TV is listed");
+    f.session->SelectDevice(kPeerDevice);
+    Check(WaitUntil([&] { return f.Devices().selectedReceiverId == kPeerDevice; }), "selected");
+
+    f.session->Play("h1", kFolderSection);
+    Check(WaitUntil([&] { return f.HasCall("push h1 start=120 device=" + kPeerDevice); }), "asked to play h1 there");
+    Check(f.fake->CountCalls("initiate") == 0, "nothing converts here: the peer starts it");
+    Check(WaitUntil([&] { return f.NowPlaying().target == "peer" && f.NowPlaying().fastHash == "h1"; }),
+        "now playing on the peer's TV");
+
+    f.SetTv("Playing", "h1", 200);
+    std::this_thread::sleep_for(100ms);
+    f.SetTv("Idle", "h1", 5990, "FINISHED");
+    Check(WaitUntil([&] { return f.HasCall("push h2 start=0 device=" + kPeerDevice); }, 3s),
+        "autoplay pushes the next one");
+}
+
+void PushToBusyPeer()
+{
+    Fixture f;
+    {
+        auto lock = f.fake->Lock();
+        f.fake->peerDevices = {PeerDevice()};
+        f.fake->pushError = "busy";
+    }
+    WaitUntil([&] { return f.Devices().devices.size() == 2; });
+    f.session->SelectDevice(kPeerDevice);
+    WaitUntil([&] { return f.Devices().selectedReceiverId == kPeerDevice; });
+    f.session->Play("h1", kFolderSection);
+    Check(WaitUntil([&] { return f.Notice().code == "pushBusy"; }), "busy: A says the device plays something else");
+    Check(f.Notice().params["device"] == "Mum's TV · Mum's PC", "naming it");
+}
+
+// On B: a push plays like this side's own Play, and this side's user
+// taking over ends it.
+void PlayForPeerRuns()
+{
+    Fixture f;
+    std::atomic<int> answers{0};
+    std::string error = "unset";
+    std::mutex mutex;
+    f.session->PlayForPeer("peerA", kDevice, "h2", 30, {}, [&](const std::string& e) {
+        std::lock_guard lock(mutex);
+        error = e;
+        ++answers;
+    });
+    Check(WaitUntil([&] { return f.HasCall("load h2 start=30 sub=-1"); }), "played on the TV from 30");
+    Check(WaitUntil([&] { return answers == 1; }), "answered once");
+    {
+        std::lock_guard lock(mutex);
+        Check(error.empty(), "without an error");
+    }
+    f.SetTv("Playing", "h2", 40);
+    Check(WaitUntil([&] {
+        const auto playback = f.session->PeerPlayback("peerA");
+        return playback && playback->state == "playing" && playback->entryId == "h2";
+    }), "the peer sees it playing");
+    Check(!f.session->PeerPlayback("peerB"), "only the peer that pushed");
+
+    f.session->ControlForPeer("peerA", "pause", 0);
+    Check(WaitUntil([&] { return f.HasCall("pause"); }), "its control reaches the TV");
+
+    f.session->Play("h3", kFolderSection);
+    Check(WaitUntil([&] { return !f.session->PeerPlayback("peerA"); }), "B's user took over: the push ends");
+}
+
+void PlayForPeerWhileBusy()
+{
+    Fixture f;
+    f.PlayAndWatch("h1");
+    std::string error;
+    std::atomic<bool> answered{false};
+    f.session->PlayForPeer("peerA", kDevice, "h2", 0, {}, [&](const std::string& e) {
+        error = e;
+        answered = true;
+    });
+    Check(WaitUntil([&] { return answered.load(); }), "answered");
+    Check(error == "busy", "B's user is watching: busy");
+    Check(f.fake->CountCalls("load h2") == 0, "and nothing changes on the TV");
+}
+
 }  // namespace
 
 std::vector<TestCase> SessionTestCases()
@@ -660,7 +910,10 @@ std::vector<TestCase> SessionTestCases()
         {"session: settings from anywhere", SettingsChangedElsewhereShow},
         {"session: restore from the TV", RestoresWhatTheTvPlays},
         {"session: device selection", DeviceSelectionIsRemembered},
+        {"session: the local player plays HLS", LocalPlayerPlaysHls},
+        {"session: device kinds can be switched off", DeviceKindsCanBeSwitchedOff},
         {"session: stream start carries the device key", StreamStartCarriesDeviceKey},
+        {"session: any device kind plays", AnyDeviceKindPlays},
         {"session: a card pick sends only that kind", CardPickSendsOnlyThatKind},
         {"session: Play's chosen tracks win", PlayChosenTracksWin},
         {"session: a switch on the playing stream sends both", SwitchOnPlayingSendsBoth},
@@ -671,5 +924,12 @@ std::vector<TestCase> SessionTestCases()
         {"session: notices in one notify window", TwoNoticesInOneWindowBothArrive},
         {"session: missing ffmpeg", MissingFfmpegIsANotice},
         {"session: debug log and system notification settings", AppSettingsCommands},
+        {"session: direct playback watch", DirectWatchVerdicts},
+        {"session: push to a paired Mango's device", PushToPeerDevice},
+        {"session: push to a busy device", PushToBusyPeer},
+        {"session: a push plays like Play", PlayForPeerRuns},
+        {"session: a push while B's user watches", PlayForPeerWhileBusy},
+        {"session: direct load falls back to the relay", DirectLoadFallsBackToRelay},
+        {"session: direct load that plays stays direct", DirectLoadThatPlaysStays},
     };
 }

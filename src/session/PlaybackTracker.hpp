@@ -32,7 +32,7 @@ struct PollContext
 // One poll's result.
 struct PolledStatus
 {
-    CastDevice device;
+    ReceiverDevice device;
     CastPlaybackStatus status;
     PollContext context;
 
@@ -40,7 +40,7 @@ struct PolledStatus
     std::string endKind;
 };
 
-// Cast status has no push, so the selected Chromecast is polled: every
+// Device status has no push, so the selected device is polled: every
 // interval while one is selected, and straight away after a command
 // (QueryNow). Nothing polls without one. A poll still running when the next
 // is due is not doubled. Each poll reports the playback position and asks
@@ -55,7 +55,7 @@ class PlaybackTracker
         std::chrono::milliseconds interval, ContextProvider context, StatusHandler onStatus);
 
     // Forgets the last status and starts polling device (or stops).
-    void SetDevice(std::optional<CastDevice> device);
+    void SetDevice(std::optional<ReceiverDevice> device);
 
     void QueryNow();
 
@@ -67,7 +67,7 @@ class PlaybackTracker
 
    private:
     void SchedulePoll();
-    void Poll(const CastDevice& device, const PollContext& context, std::uint64_t generation);
+    void Poll(const ReceiverDevice& device, const PollContext& context, std::uint64_t generation);
     void OnPolled(const PolledStatus& polled, std::uint64_t generation);
 
     SessionBackend& m_backend;
@@ -77,7 +77,7 @@ class PlaybackTracker
     ContextProvider m_context;
     StatusHandler m_onStatus;
 
-    std::optional<CastDevice> m_device;
+    std::optional<ReceiverDevice> m_device;
     std::optional<CastPlaybackStatus> m_status;
     bool m_querying = false;
     SessionThread::TimerId m_timer = 0;

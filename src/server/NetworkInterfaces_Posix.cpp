@@ -6,6 +6,8 @@
 #include <netinet/in.h>
 
 #include <array>
+#include <bit>
+#include <cstdint>
 #include <string_view>
 
 namespace
@@ -62,6 +64,17 @@ std::string ToString(const sockaddr* address)
     return inet_ntop(AF_INET, &ipv4->sin_addr, buffer.data(), buffer.size()) ? buffer.data() : std::string();
 }
 
+// The number of leading one bits of an IPv4 netmask; 0 without one.
+int PrefixLength(const sockaddr* netmask)
+{
+    if (netmask == nullptr || netmask->sa_family != AF_INET)
+    {
+        return 0;
+    }
+    const auto bits = static_cast<std::uint32_t>(ntohl(reinterpret_cast<const sockaddr_in*>(netmask)->sin_addr.s_addr));
+    return std::countl_one(bits);
+}
+
 }  // namespace
 
 std::vector<NetworkInterface> ListNetworkInterfaces()
@@ -83,7 +96,8 @@ std::vector<NetworkInterface> ListNetworkInterfaces()
         auto ipv4 = ToString(entry->ifa_addr);
         if (!ipv4.empty())
         {
-            interfaces.push_back({entry->ifa_name, std::move(ipv4), KindFromName(entry->ifa_name, entry->ifa_flags)});
+            interfaces.push_back({entry->ifa_name, std::move(ipv4), KindFromName(entry->ifa_name, entry->ifa_flags),
+                PrefixLength(entry->ifa_netmask)});
         }
     }
 

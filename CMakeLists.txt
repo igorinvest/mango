@@ -19,6 +19,8 @@ project(Mango
     VERSION 1.0.0
     LANGUAGES CXX
 )
+# MANGO_APP_VERSION and AppVersion.hpp; on Linux 1.0.<commit count>.
+include(${PROJECT_SOURCE_DIR}/cmake/AppVersion.cmake)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -79,14 +81,17 @@ add_executable(Mango ${APP_SOURCES})
 target_link_libraries(Mango PRIVATE MangoCore)
 # Includes are relative to app/ (console/…, commands/…, control/…), like src/.
 target_include_directories(Mango PRIVATE ${PROJECT_SOURCE_DIR}/app)
-# Sent to attached terminals, which warn when theirs differs.
-target_compile_definitions(Mango PRIVATE MANGO_APP_VERSION="${PROJECT_VERSION}")
+# AppVersion.hpp: the version sent to attached terminals, which warn when
+# theirs differs.
+target_include_directories(Mango PRIVATE ${MANGO_GENERATED_DIR})
 
 # Dependencies
 find_package(glaze CONFIG REQUIRED)
 find_package(blake3 CONFIG REQUIRED)
 find_package(MbedTLS CONFIG REQUIRED)
 find_package(httplib CONFIG REQUIRED)
+# DLNA (src/dlna/): UPnP device descriptions, SOAP and DIDL-Lite.
+find_package(pugixml CONFIG REQUIRED)
 # Remote streaming (src/remote/): WebRTC data channels and the signaling
 # WebSocket. OpenSSL is its TLS backend and also gives src/remote/identity/Crypto
 # Ed25519.
@@ -111,6 +116,7 @@ target_link_libraries(MangoCore PUBLIC
     BLAKE3::blake3
     MbedTLS::mbedtls
     httplib::httplib
+    pugixml::pugixml
     LibDataChannel::LibDataChannel
     OpenSSL::Crypto
     Threads::Threads
@@ -185,7 +191,7 @@ if(MANGO_BUILD_TESTS)
 
     add_executable(MangoTests tests/MangoTests.cpp tests/SessionTests.cpp tests/RemoteTests.cpp
         tests/ForwardingTests.cpp tests/TrackSelectionTests.cpp tests/FFmpegInstallTests.cpp
-        tests/EncoderOptionTests.cpp)
+        tests/EncoderOptionTests.cpp tests/LanRemoteTests.cpp tests/DlnaTests.cpp)
     target_include_directories(MangoTests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
     target_link_libraries(MangoTests PRIVATE MangoCore)
 
@@ -195,7 +201,7 @@ if(MANGO_BUILD_TESTS)
             app/control/ControlClient_Linux.cpp app/control/ControlServer_Linux.cpp app/control/ControlSocket_Linux.cpp
             app/InstanceLock_Linux.cpp app/console/ConsoleText.cpp app/console/Output.cpp)
         target_include_directories(MangoTests PRIVATE ${PROJECT_SOURCE_DIR}/app)
-        target_compile_definitions(MangoTests PRIVATE MANGO_APP_VERSION="${PROJECT_VERSION}")
+        target_include_directories(MangoTests PRIVATE ${MANGO_GENERATED_DIR})
     endif()
     add_dependencies(MangoTests Mango)
 

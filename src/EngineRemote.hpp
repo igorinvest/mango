@@ -1,6 +1,8 @@
 #pragma once
 
+#include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -18,7 +20,8 @@ class RemoteStreaming;
 // Engine's calls for a video in a paired peer's library (B, the TV side;
 // see LibraryEntry::remotePeerId): the same calls as for a local one, but
 // the stream runs on the peer and the TV fetches it through this server's
-// /remote/<peerId>/... route.
+// /remote/<peerId>/... route — or, on the peer's own network, straight from
+// the peer (see remote::DirectPath).
 class EngineRemote
 {
    public:
@@ -27,9 +30,11 @@ class EngineRemote
     // fastHash names a remote entry ("remote:...").
     [[nodiscard]] static bool Is(const std::string& fastHash);
 
-    // Starts the stream on the peer; serverUrl ends in /remote/<peerId>, so
+    // Starts the stream on the peer; serverUrl is the peer's own address
+    // (path "direct") or ends in /remote/<peerId> (path "relay"), so
     // "<serverUrl>/stream/<streamAddress>" is what the TV plays. tracks
-    // holds only what the user chose: the peer picks the rest. Blocking.
+    // holds only what the user chose: the peer picks the rest. Blocking:
+    // includes the direct probe (up to DirectPath::kProbeTimeout).
     [[nodiscard]] StreamInitiation Initiate(
         const std::string& entryId, const TrackRequest& tracks, PlaylistType playlist, const std::string& deviceKey);
 
@@ -54,12 +59,27 @@ class EngineRemote
     [[nodiscard]] std::optional<TranscodeStatus> TranscodeStatusOf(const std::string& entryId) const;
 
     // The entry a TV plays from contentUrl (".../remote/<peerId>/stream/
-    // <streamId>/..."), "" for anything else.
+    // <streamId>/...", or a peer's direct address this side handed out),
+    // "" for anything else.
     [[nodiscard]] std::string EntryForUrl(const std::string& contentUrl) const;
 
+    // The TV with deviceKey couldn't play entryId from the peer directly:
+    // its relay serverUrl (std::nullopt when this server can't open), and
+    // that peer and TV go through the relay for the rest of this run.
+    [[nodiscard]] std::optional<std::string> FallBackToRelay(const std::string& entryId, const std::string& deviceKey);
+
    private:
+    void ChoosePath(const std::string& entryId, const std::string& peerId, const std::string& deviceKey,
+        StreamInitiation& payload);
+    [[nodiscard]] bool FailedBefore(const std::string& peerId, const std::string& deviceKey) const;
+
     StreamingSession& m_session;
     RemoteStreaming& m_remote;
+
+    // "<peerId> <deviceKey>" pairs that fell back to the relay. Kept in
+    // memory only: networks change.
+    mutable std::mutex m_mutex;
+    std::set<std::string> m_relayOnly;
 };
 
 }  // namespace mango

@@ -70,6 +70,11 @@ public:
       {"streamStartReadyPercent", 10},
       {"autoplayNextInFolder", true},
       {"listenOnlyWhileStreaming", true},
+      // DLNA media server (browse mode, see DlnaServerSetting). Off by default.
+      {"dlnaServerEnabled", false},
+      // Made once on first start (see DlnaServerIdentity), so TVs keep
+      // seeing the same server.
+      {"dlnaServerUuid", std::nullopt},
       // Remote streaming (see src/remote/RemoteStreaming.hpp). An unset
       // name is the host name. No signaling URL: stays disconnected.
       // remoteStreamingAllowed false refuses paired devices' connections
@@ -78,6 +83,10 @@ public:
       {"remoteStreamingAllowed", true},
       {"remoteDeviceName", std::nullopt},
       {"remoteSignalingUrl", std::nullopt},
+      // false: B always plays a peer's stream through its own relay, even
+      // when the TV could fetch it from the peer (see
+      // src/remote/streaming/DirectPath.hpp). For troubleshooting; no UI.
+      {"remoteDirectPlayback", true},
       // The app session's (see src/session/SessionCore.cpp).
       {"librarySortOrder", "dateAdded"},
       {"lastUsedDevice", std::nullopt},

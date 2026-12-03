@@ -22,6 +22,8 @@ struct NetworkInterface
     std::string name;
     std::string ipv4;
     NetworkInterfaceKind kind = NetworkInterfaceKind::Other;
+    // The subnet's prefix length (24 for 255.255.255.0); 0 when unknown.
+    int prefixLength = 0;
 };
 
 // Every IPv4 address of every interface that is up, in the OS's order.

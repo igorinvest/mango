@@ -15,6 +15,7 @@
 #include "link/PeerConnections.hpp"
 #include "pairing/PairingManager.hpp"
 #include "pairing/PeerStore.hpp"
+#include "push/PushReceiver.hpp"
 #include "streaming/RemoteLibraries.hpp"
 #include "streaming/RemotePlayback.hpp"
 
@@ -53,6 +54,10 @@ class RemoteClientModule final : public SignalingModule
 
     [[nodiscard]] RemotePlayback& Playback() { return m_playback; }
 
+    // Pushing: this device's session, which plays what a source pushes
+    // (see docs/scope/peer-push-scope.md). Before Start.
+    void SetPushPlayer(std::shared_ptr<PushPlayer> player) { m_receiver.SetPlayer(std::move(player)); }
+
     // ---- On the thread
 
     // Makes the store, the pairing and the connections.
@@ -85,6 +90,18 @@ class RemoteClientModule final : public SignalingModule
     [[nodiscard]] RemotePairingState Pairing() const;
     [[nodiscard]] std::size_t Count() const;
     [[nodiscard]] std::string NameOf(const std::string& deviceId) const;
+    [[nodiscard]] bool Has(const std::string& deviceId) const;
+
+    // A source paired on the local network (see LocalNetwork): saved like
+    // one paired with an invite, and connected to.
+    void AddPaired(PairedPeer peer);
+
+    // deviceId showed up on this network: a source is connected to there.
+    void OnPeerNearby(const std::string& deviceId);
+
+    // Whether the source may play on this device's TVs and player. Saved
+    // with it in sources.json.
+    void SetPushAllowed(const std::string& deviceId, bool allowed);
 
     void OnSignalingReady() override;
     void OnSignalingLost() override;
@@ -106,6 +123,9 @@ class RemoteClientModule final : public SignalingModule
     // Any thread.
     void OnLibraryChanged();
     [[nodiscard]] RemotePlayback::Callbacks PlaybackCallbacks();
+    [[nodiscard]] PushReceiver::Callbacks ReceiverCallbacks();
+    void PushNotice(const std::string& code, const std::string& peerId, const std::string& entryId,
+        const std::string& device);
     void Notice(const std::string& code, const std::string& peerId, const std::string& reason = {},
         const std::vector<std::string>& items = {});
 
@@ -126,6 +146,7 @@ class RemoteClientModule final : public SignalingModule
 
     RemoteLibraries m_libraries;
     RemotePlayback m_playback;
+    PushReceiver m_receiver;
 };
 
 }  // namespace mango::remote

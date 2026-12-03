@@ -8,6 +8,8 @@
 #include "../../../configuration/EncodingPreset.hpp"
 #include "PlaylistType.hpp"
 
+struct StreamProfilesFile;
+
 struct VideoCodecConfig
 {
     std::string codec;
@@ -61,6 +63,14 @@ struct StreamProfile
     // Off by default: with it off, Automatic converts rotated video instead
     // of copying it, since a sideways picture is worse than a converted one.
     bool rotationSupported{false};
+
+    // Whether the conversion muxes the selected subtitle track in. DASH
+    // uses sidecar files instead, and Progressive (DLNA) plays without
+    // subtitles for now (see docs/scope/dlna-push-scope.md).
+    [[nodiscard]] bool MuxesSubtitles() const
+    {
+        return !sidecarSubtitles && playlist != PlaylistType::Progressive;
+    }
 
     bool operator==(const StreamProfile&) const = default;
 };
@@ -146,6 +156,8 @@ class StreamProfiles
     static std::mutex s_mutex;
 
     [[nodiscard]] static ProfileMap LoadProfilesLocked();
+    // Adds a missing progressive profile and saves it.
+    [[nodiscard]] static ProfileMap FromFile(StreamProfilesFile file);
     static void SaveProfilesLocked(const ProfileMap& profiles);
 
     template <typename Edit>

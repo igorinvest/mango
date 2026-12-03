@@ -8,6 +8,7 @@
     "blake3",
     "mdns",
     "mbedtls",
+    "pugixml",
     {
       "name": "libdatachannel",
       "default-features": false,
@@ -19,6 +20,10 @@
     {
       "name": "cpp-httplib",
       "default-features": false
+    },
+    {
+      "name": "nayuki-qr-code-generator",
+      "platform": "!windows"
     }
   ],
   "default-features": [

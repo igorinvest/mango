@@ -6,13 +6,16 @@
 #include "../../../file/File.hpp"
 #include "ProfileFiles.hpp"
 
-// The user-facing shape of stream-profiles.json - a plain "dash"/"hls"
-// object rather than a PlaylistType-keyed map, so it's easy to hand-edit and
-// doesn't need PlaylistType to have its own JSON representation.
+// The user-facing shape of stream-profiles.json - a plain "dash"/"hls"/
+// "progressive" object rather than a PlaylistType-keyed map, so it's easy
+// to hand-edit and doesn't need PlaylistType to have its own JSON
+// representation. progressive is missing from files written before DLNA,
+// and is then filled in from the built-in profile.
 struct StreamProfilesFile
 {
     StreamProfile dash;
     StreamProfile hls;
+    std::optional<StreamProfile> progressive;
 };
 
 // Внутреннее хранилище в виде unordered_map для удобной конвертации в JSON
@@ -70,7 +73,25 @@ static const std::unordered_map<PlaylistType, StreamProfile> ProfilesRegistry = 
             .defaultExtension = ".m3u8",
             .encryptionRequired = true,
             .segmentDurationSec = 6,
-            .maxBufferLengthSec = 45.0}}};
+            .maxBufferLengthSec = 45.0}},
+
+    // DLNA TVs: conservative, since support varies so much between models.
+    // No subtitles yet (see StreamProfile::MuxesSubtitles).
+    {PlaylistType::Progressive,
+        {.playlist = PlaylistType::Progressive,
+            .videoCapabilities = {{.codec = "h264",
+                .maxWidth = 1920,
+                .maxHeight = 1080,
+                .maxFps = 60,
+                .hdrSupported = false}},
+            .audioCapabilities = {{.codec = "aac", .maxChannels = 6, .maxSampleRate = 48000},
+                {.codec = "ac3", .maxChannels = 6, .maxSampleRate = 48000}},
+            .subtitleCapabilities = {},
+            .defaultFileName = "stream",
+            .defaultExtension = ".ts",
+            .encryptionRequired = false,
+            .segmentDurationSec = 4,
+            .maxBufferLengthSec = 30.0}}};
 
 static const EncodingDefaults DefaultEncoding = {
     .presets = {{"720p",
@@ -150,14 +171,30 @@ const EncodingPreset& EncodingDefaults::Preset(EncodingPresetId presetId) const
     return presets.at(EncodingPresetSetting::ToString(presetId));
 }
 
+StreamProfiles::ProfileMap StreamProfiles::FromFile(StreamProfilesFile file)
+{
+    const bool hadProgressive = file.progressive.has_value();
+    ProfileMap profiles{{PlaylistType::DASH, std::move(file.dash)}, {PlaylistType::HLS, std::move(file.hls)},
+        {PlaylistType::Progressive, file.progressive.value_or(ProfilesRegistry.at(PlaylistType::Progressive))}};
+
+    // The file says which type each profile is by its key.
+    for (auto& [type, profile] : profiles)
+    {
+        profile.playlist = type;
+    }
+    if (!hadProgressive)
+    {
+        SaveProfilesLocked(profiles);
+    }
+    return profiles;
+}
+
 StreamProfiles::ProfileMap StreamProfiles::LoadProfilesLocked()
 {
     if (auto file = ProfileFiles::ReadValid<StreamProfilesFile>(
             ProfilesPath(), [](const StreamProfilesFile&) { return true; }))
     {
-        file->dash.playlist = PlaylistType::DASH;
-        file->hls.playlist = PlaylistType::HLS;
-        return {{PlaylistType::DASH, file->dash}, {PlaylistType::HLS, file->hls}};
+        return FromFile(std::move(*file));
     }
 
     SaveProfilesLocked(ProfilesRegistry);
@@ -167,8 +204,9 @@ StreamProfiles::ProfileMap StreamProfiles::LoadProfilesLocked()
 void StreamProfiles::SaveProfilesLocked(const ProfileMap& profiles)
 {
     ProfileFiles::Write(ProfilesPath(),
-        StreamProfilesFile{
-            .dash = profiles.at(PlaylistType::DASH), .hls = profiles.at(PlaylistType::HLS)});
+        StreamProfilesFile{.dash = profiles.at(PlaylistType::DASH),
+            .hls = profiles.at(PlaylistType::HLS),
+            .progressive = profiles.at(PlaylistType::Progressive)});
 }
 
 template <typename Edit>

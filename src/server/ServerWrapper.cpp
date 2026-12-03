@@ -15,7 +15,9 @@
 #include "../remote/forwarding/RemoteLinkHandler.hpp"
 #include "../pipeline/stream/StreamManager.hpp"
 #include "../pipeline/stream/subtitles/SubtitleExtractor.hpp"
+#include "../media/StreamOutputLayout.hpp"
 #include "NetworkUtils.hpp"
+#include "ProgressiveStream.hpp"
 #include "RequestGuard.hpp"
 #include "StreamActivity.hpp"
 #include "../log/Log.hpp"
@@ -189,6 +191,18 @@ std::optional<StreamFile> ResolveStreamFile(const std::string &streamId, const s
     return StreamFile{std::move(*fileRecord), std::move(path)};
 }
 
+// stream.ts of a Progressive (DLNA) stream: joined from its segments, never
+// a file on disk.
+bool IsProgressiveEntry(const std::string &filename)
+{
+    if (filename != StreamOutputLayout::kProgressiveStreamName)
+    {
+        return false;
+    }
+    const auto target = StreamManager::GetInstance().GetCurrentTarget();
+    return target && target->playlist == PlaylistType::Progressive;
+}
+
 bool IsRegularFile(const std::filesystem::path &filepath)
 {
     std::error_code error;
@@ -227,6 +241,12 @@ void ServerWrapper::SetRemoteHandler(RemoteHandler handler)
 {
     std::lock_guard lock(m_mutex);
     m_remoteHandler = std::move(handler);
+}
+
+void ServerWrapper::SetDlnaHandler(RemoteHandler handler)
+{
+    std::lock_guard lock(m_mutex);
+    m_dlnaHandler = std::move(handler);
 }
 
 std::optional<std::string> ServerWrapper::Listen(const std::string &ip)
@@ -311,6 +331,7 @@ void ServerWrapper::setupRoutes()
     setupStreamRoutes();
     setupCoverRoute();
     setupRemoteRoute();
+    setupDlnaRoutes();
 }
 
 // No route takes a request body. A queue limit stops a burst of
@@ -321,6 +342,13 @@ void ServerWrapper::setupLimits()
     constexpr size_t MaxQueuedRequests = 64;
 
     m_server->set_payload_max_length(MaxPayloadBytes);
+
+    // A DLNA TV reads its one long stream.ts response (see
+    // ProgressiveStream) only as fast as it plays, and not at all while
+    // paused: with httplib's default of 5 s, a pause would drop the
+    // connection. Other clients finish their requests long before this.
+    constexpr auto PausedReaderTimeout = std::chrono::minutes(10);
+    m_server->set_write_timeout(PausedReaderTimeout);
     m_server->new_task_queue = []
     {
         return new httplib::ThreadPool(
@@ -408,6 +436,12 @@ void ServerWrapper::setupStreamRoutes()
                 return;
             }
             const fs::path filepath = resolved->path;
+
+            if (IsProgressiveEntry(filename))
+            {
+                ProgressiveStream::Serve(req, res, resolved->fileRecord, req.path_params.at("streamid"));
+                return;
+            }
 
             if (filename.ends_with(".vtt") && !IsRegularFile(filepath))
             {
@@ -517,4 +551,21 @@ void ServerWrapper::setupRemoteRoute()
             }
             handler(req, res);
         });
+}
+
+// The DLNA media server's descriptions and control (see SetDlnaHandler).
+// Called with m_mutex held (see setupRoutes).
+void ServerWrapper::setupDlnaRoutes()
+{
+    const auto route = [handler = m_dlnaHandler](const httplib::Request &req, httplib::Response &res)
+    {
+        if (!handler)
+        {
+            res.status = 404;
+            return;
+        }
+        handler(req, res);
+    };
+    m_server->Get("/dlna/(.*)", route);
+    m_server->Post("/dlna/(.*)", route);
 }

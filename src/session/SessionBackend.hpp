@@ -8,22 +8,11 @@
 
 #include "Engine.hpp"
 #include "pipeline/playback/TrackPreferences.hpp"
+#include "receivers/ReceiverDevice.hpp"
 #include "SessionState.hpp"
 
 namespace mango
 {
-
-// What Session::Load sends to a Chromecast (see Engine::LoadCastDevice).
-struct CastLoadRequest
-{
-    std::string contentUrl;
-    std::string contentType;
-    std::string title;
-    std::string fastHash;
-    std::string subtitleTracksJson;
-    int activeSubtitleTrackIndex = -1;
-    double startTimeSeconds = 0.0;
-};
 
 // Everything Session needs from the engine, so the session's flows can be
 // tested without a real library, network or ffmpeg. EngineSessionBackend is
@@ -56,6 +45,9 @@ class SessionBackend
     virtual void SetEncodingPreset(const std::string& preset) = 0;
     virtual void SetAutoplayNextInFolder(bool enabled) = 0;
     virtual void SetListenOnlyWhileStreaming(bool enabled) = 0;
+    virtual void SetDlnaServerEnabled(bool enabled) = 0;
+    // kind as in Session::SetDeviceKindEnabled, already checked.
+    virtual void SetDeviceKindEnabled(const std::string& kind, bool enabled) = 0;
     virtual void SetLogDebug(bool enabled) = 0;
     virtual void SetShowSystemNotifications(bool enabled) = 0;
     virtual void SetAudioLanguages(const std::vector<std::string>& codes) = 0;
@@ -97,17 +89,50 @@ class SessionBackend
         const std::string& fastHash, double positionSeconds, const std::string& endReason) = 0;
     virtual void NotifyStoppedByUser(const std::string& fastHash) = 0;
 
-    // Chromecast I/O, all blocking. Command results as Engine returns
-    // them ("Success", "SentUnconfirmed", "NoActiveMedia", "Unreachable",
-    // "TrackNotAvailable").
-    virtual CastDiscoveryResult DiscoverDevices() = 0;
-    virtual CastPlaybackStatus QueryStatus(const CastDevice& device) = 0;
-    virtual std::string Play(const CastDevice& device) = 0;
-    virtual std::string Pause(const CastDevice& device) = 0;
-    virtual std::string Stop(const CastDevice& device) = 0;
-    virtual std::string Seek(const CastDevice& device, double positionSeconds) = 0;
-    virtual std::string Load(const CastDevice& device, const CastLoadRequest& request) = 0;
-    virtual std::string SetSubtitleTrack(const CastDevice& device, const std::string& fastHash, int index) = 0;
+    // A TV with deviceKey couldn't play the paired peer's video fastHash
+    // straight from the peer: the serverUrl of this server's relay for it,
+    // std::nullopt when there's none. The pair goes through the relay from
+    // now on (see Engine::FallBackToRelay). Blocking.
+    virtual std::optional<std::string> FallBackToRelay(const std::string& fastHash, const std::string& deviceKey)
+    {
+        (void)fastHash;
+        (void)deviceKey;
+        return std::nullopt;
+    }
+
+    // Devices, through the receiver of each one's kind (see
+    // src/receivers/Receiver.hpp). Command results as Receiver's.
+
+    // Scanned devices of these kinds ("chromecast", "dlna"). Blocking.
+    virtual ReceiverDiscovery DiscoverDevices(const std::vector<std::string>& kinds) = 0;
+
+    // A paired Mango's devices (see docs/scope/peer-push-scope.md, section
+    // 5). Not blocking: the latest list.
+    virtual std::vector<ReceiverDevice> PeerTargetDevices() { return {}; }
+
+    // Blocking.
+    virtual CastPlaybackStatus QueryStatus(const ReceiverDevice& device) = 0;
+    virtual std::string Play(const ReceiverDevice& device) = 0;
+    virtual std::string Pause(const ReceiverDevice& device) = 0;
+    virtual std::string Stop(const ReceiverDevice& device) = 0;
+    virtual std::string Seek(const ReceiverDevice& device, double positionSeconds) = 0;
+    virtual std::string SetSubtitleTrack(const ReceiverDevice& device, const std::string& fastHash, int index) = 0;
+
+    // ReceiverStart::LoadUrl devices. Blocking.
+    virtual std::string Load(const ReceiverDevice& device, const ReceiverLoadRequest& request) = 0;
+
+    // ReceiverStart::AskPeer devices: "" once it plays, else the error
+    // ("busy", "notAllowed", "targetGone", "unavailable", "peerOffline", a
+    // stream error). Blocking.
+    virtual std::string AskToPlay(
+        const ReceiverDevice& device, const std::string& fastHash, double startSeconds, const TrackRequest& tracks)
+    {
+        (void)device;
+        (void)fastHash;
+        (void)startSeconds;
+        (void)tracks;
+        return "unavailable";
+    }
 };
 
 }  // namespace mango

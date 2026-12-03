@@ -14,4 +14,11 @@ inline constexpr const char* kHlsMediaPlaylistName = "stream.m3u8";
 // The companion WebVTT playlist written next to kHlsMediaPlaylistName when
 // a subtitle track is muxed into an HLS stream.
 inline constexpr const char* kHlsSubtitlePlaylistName = "stream_vtt.m3u8";
+
+// Progressive (DLNA): the backend writes an HLS media playlist under
+// kHlsMediaPlaylistName with MPEG-TS segments named like this, and the
+// server joins them into one response under kProgressiveStreamName (see
+// server/ProgressiveStream.hpp), which is also the profile's entry name.
+inline constexpr const char* kProgressiveSegmentPattern = "seg_%05d.ts";
+inline constexpr const char* kProgressiveStreamName = "stream.ts";
 }  // namespace StreamOutputLayout

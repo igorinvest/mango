@@ -117,6 +117,7 @@ void RemoteCore::Shutdown()
 
     std::promise<void> done;
     m_thread.Post([this, &done] {
+        m_local.reset();
         m_host.Shutdown();
         m_client.Shutdown();
         m_signaling.reset();
@@ -185,6 +186,10 @@ void RemoteCore::SetDeviceName(const std::string& name)
         }
         m_host.SetDeviceName(m_deviceName);
         m_client.SetDeviceName(m_deviceName);
+        if (m_local)
+        {
+            m_local->SetDeviceName(m_deviceName);
+        }
         Publish();
     });
 }
@@ -260,6 +265,83 @@ void RemoteCore::RefreshLibrary(const std::string& deviceId)
     Post([this, deviceId] { m_client.RefreshLibrary(deviceId); });
 }
 
+void RemoteCore::SetPushAllowed(const std::string& deviceId, bool allowed)
+{
+    Post([this, deviceId, allowed] { m_client.SetPushAllowed(deviceId, allowed); });
+}
+
+// ---- Pairing on the local network -----------------------------------------------
+
+// Doesn't turn remote on: the list is open whenever Settings ▸ Remote is.
+void RemoteCore::OpenNearbyPairing()
+{
+    Post([this] {
+        if (m_local)
+        {
+            m_local->OpenPairing();
+        }
+    });
+}
+
+void RemoteCore::CloseNearbyPairing()
+{
+    Post([this] {
+        if (m_local)
+        {
+            m_local->ClosePairing();
+        }
+    });
+}
+
+void RemoteCore::PairNearby(const std::string& deviceId, const std::string& direction)
+{
+    Post([this, deviceId, direction] {
+        if (m_local && !m_local->Pair(deviceId, direction))
+        {
+            Log::Info(LogCategory::Remote, "local: can't pair with {} now", deviceId.substr(0, 8));
+            Publish();
+        }
+    });
+}
+
+void RemoteCore::ConfirmNearbyPairing(bool accept)
+{
+    Post([this, accept] {
+        if (m_local)
+        {
+            m_local->ConfirmPairing(accept);
+        }
+    });
+}
+
+// Saved to the same lists as an invite's pairing: everything after it
+// (libraries, forwarding, playback, the service when away) is the same.
+void RemoteCore::OnLanPaired(const LanPairing& pairing)
+{
+    const auto& peer = pairing.PeerInfo();
+    PairedPeer paired{.deviceId = peer.deviceId,
+        .publicKey = peer.publicKey,
+        .name = peer.name.empty() ? peer.deviceId.substr(0, 8) : peer.name,
+        .pairedAtUnixSeconds =
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+                .count()};
+    if (pairing.IsHost())
+    {
+        m_host.AddPaired(std::move(paired));
+    }
+    else
+    {
+        m_client.AddPaired(std::move(paired));
+    }
+}
+
+std::string RemoteCore::PairedAs(const std::string& deviceId) const
+{
+    const bool client = m_host.Has(deviceId);
+    const bool source = m_client.Has(deviceId);
+    return client && source ? "both" : (client ? "client" : (source ? "source" : ""));
+}
+
 // ---- Setup --------------------------------------------------------------------
 
 void RemoteCore::Load()
@@ -282,6 +364,7 @@ void RemoteCore::Load()
     }
 
     CreateSignaling();
+    CreateLocalNetwork();
     LoadModules();
     Log::Info(LogCategory::Remote, "device {} \"{}\", {} clients, {} sources, remote streaming {}",
         m_identity->DeviceId(), m_deviceName, m_host.Count(), m_client.Count(), m_enabled ? "on" : "off");
@@ -289,6 +372,7 @@ void RemoteCore::Load()
     if (m_enabled)
     {
         m_signaling->Start();
+        StartLocalNetwork();
     }
 }
 
@@ -307,6 +391,57 @@ void RemoteCore::CreateSignaling()
             },
             .onMessage = [this](const std::string& type, const std::string& text) { m_router.OnMessage(type, text); },
         });
+    m_path = std::make_unique<SignalPath>(SignalPath::ServiceOf(*m_signaling));
+}
+
+void RemoteCore::CreateLocalNetwork()
+{
+    if (!m_options.localNetwork)
+    {
+        return;
+    }
+    m_local = std::make_unique<LocalNetwork>(m_thread, *m_identity,
+        LocalNetwork::Options{.makeAnnouncer = m_options.makeLocalAnnouncer,
+            .makeBrowser = m_options.makeLocalBrowser,
+            .bindAddress = m_options.localBindAddress},
+        LocalCallbacks());
+    m_path->SetLocal({.isNearby = [this](const std::string& peerId) { return m_local && m_local->IsNearby(peerId); },
+        .send = [this](const std::string& peerId,
+                    const std::string& payload) { return m_local && m_local->SendSignal(peerId, payload); }});
+}
+
+LocalNetwork::Callbacks RemoteCore::LocalCallbacks()
+{
+    return {
+        .onSignal = [this](const std::string& text) { m_router.OnMessage("signal", text); },
+        .onChanged = [this] { Publish(); },
+        .onNearbyChanged =
+            [this](const std::set<std::string>& deviceIds) {
+                std::lock_guard lock(m_nearbyMutex);
+                m_nearbyIds = deviceIds;
+            },
+        .onPeerSeen = [this](const std::string& deviceId) { m_client.OnPeerNearby(deviceId); },
+        .onPaired = [this](const LanPairing& pairing) { OnLanPaired(pairing); },
+        .onPairingFailed =
+            [this](const std::string& reason) {
+                // One reason for a mismatch and a cancel: the user can't
+                // tell them apart, and shouldn't need to.
+                RemoteNotice notice;
+                notice.code = "pairingFailed";
+                notice.reason = reason == "timeout" ? "timeout" : (reason == "unreachable" ? "lanUnreachable" : "lanCancelled");
+                ShowNotice(std::move(notice));
+            },
+        .pairedAs = [this](const std::string& deviceId) { return PairedAs(deviceId); },
+    };
+}
+
+// A desktop shares a library and plays others'.
+void RemoteCore::StartLocalNetwork()
+{
+    if (m_local)
+    {
+        m_local->Start(m_deviceName, "source,client", LocalNetwork::ThisKind());
+    }
 }
 
 void RemoteCore::LoadModules()
@@ -314,12 +449,14 @@ void RemoteCore::LoadModules()
     const auto folder = RemoteFolder(m_options);
     m_host.Load({.identity = *m_identity,
                     .signaling = *m_signaling,
+                    .path = *m_path,
                     .storePath = folder / "clients.json",
                     .deviceName = m_deviceName,
                     .appVersion = m_appVersion},
         m_streamingAllowed);
     m_client.Load({.identity = *m_identity,
         .signaling = *m_signaling,
+        .path = *m_path,
         .storePath = folder / "sources.json",
         .deviceName = m_deviceName,
         .appVersion = m_appVersion});
@@ -337,11 +474,16 @@ void RemoteCore::ApplyEnabled(bool enabled)
     if (enabled)
     {
         m_signaling->Start();
+        StartLocalNetwork();
         return;
     }
     m_host.CloseAll();
     m_client.CloseAll();
     m_signaling->Stop();
+    if (m_local)
+    {
+        m_local->Stop();
+    }
 }
 
 // Saved in settings.json; the clients' links close when it goes off.
@@ -455,12 +597,21 @@ RemoteState RemoteCore::BuildState() const
         .clientPairing = m_client.Pairing(),
         .clients = m_host.Peers(),
         .sources = m_client.Peers(),
-        .notice = m_notice};
+        .notice = m_notice,
+        .nearbyOpen = m_local && m_local->IsPairingOpen(),
+        .nearby = m_local ? m_local->Devices() : std::vector<RemoteNearbyDevice>{},
+        .lanPairing = m_local ? m_local->PairingState() : RemoteLanPairingState{}};
 }
 
 void RemoteCore::Post(std::function<void()> task)
 {
     m_thread.Post(std::move(task));
+}
+
+bool RemoteCore::IsSeenNearby(const std::string& deviceId) const
+{
+    std::lock_guard lock(m_nearbyMutex);
+    return m_nearbyIds.contains(deviceId);
 }
 
 }  // namespace mango::remote

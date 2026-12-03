@@ -97,7 +97,7 @@ bool VideoEncoderProbe::RunsEncode(const EncoderDriver& driver, const FFmpegInst
 
 const char* VideoEncoderProbe::MuxerFor(PlaylistType playlist)
 {
-    return playlist == PlaylistType::HLS ? "hls" : "dash";
+    return PlaylistTypes::Muxer(playlist);
 }
 
 const std::vector<ConversionOption>& VideoEncoderProbe::Options(PlaylistType playlist)

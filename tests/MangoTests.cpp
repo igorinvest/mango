@@ -1027,9 +1027,11 @@ int main(int argc, char** argv)
     std::ranges::move(SessionTestCases(), std::back_inserter(tests));
     std::ranges::move(RemoteTestCases(), std::back_inserter(tests));
     std::ranges::move(ForwardingTestCases(), std::back_inserter(tests));
+    std::ranges::move(LanRemoteTestCases(), std::back_inserter(tests));
     std::ranges::move(TrackSelectionTestCases(), std::back_inserter(tests));
     std::ranges::move(FFmpegInstallTestCases(), std::back_inserter(tests));
     std::ranges::move(EncoderOptionTestCases(), std::back_inserter(tests));
+    std::ranges::move(DlnaTestCases(), std::back_inserter(tests));
 #if defined(__linux__)
     std::ranges::move(ControlTestCases(), std::back_inserter(tests));
 #endif

@@ -47,6 +47,11 @@ class RemotePlayback
         // The peer's latest transcodeStatus, fastHash set to the entry's
         // id; std::nullopt until the first and while the link is down.
         std::optional<TranscodeStatus> transcode;
+        // What the peer's initiateResult offered (see DirectPath), and the
+        // address the TV was given when B chose it; "" for the relay.
+        std::string offeredDirectUrl;
+        std::string directProbe;
+        std::string directUrl;
     };
 
     struct Callbacks
@@ -94,6 +99,14 @@ class RemotePlayback
     // The entry whose stream on peerId is streamId (from a TV's content
     // URL); std::nullopt when it isn't one this device started.
     [[nodiscard]] std::optional<std::string> FindByStream(const std::string& peerId, const std::string& streamId) const;
+
+    // The entry whose stream on directUrl ("http://<ip>:<port>" of a
+    // peer) is streamId, while B plays it there directly.
+    [[nodiscard]] std::optional<std::string> FindByDirectStream(
+        const std::string& directUrl, const std::string& streamId) const;
+
+    // B hands the TV entryId's direct address ("" again: the relay).
+    void SetDirectUrl(const std::string& entryId, const std::string& directUrl);
 
     // The TV was loaded with entryId from startSeconds.
     void Started(const std::string& entryId, double startSeconds);

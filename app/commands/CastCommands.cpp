@@ -26,17 +26,19 @@ mango::NowPlayingState NowPlaying(const CommandContext& context)
     return context.watcher.Read<mango::NowPlayingState>(mango::SessionPart::NowPlaying);
 }
 
+// The TVs this console plays on: Chromecasts, DLNA TVs, and paired Mangos'
+// devices it may push to (kind "peer", see docs/scope/peer-push-scope.md).
 std::vector<mango::SessionDevice> Chromecasts(const mango::DevicesState& state)
 {
     std::vector<mango::SessionDevice> chromecasts;
     std::ranges::copy_if(state.devices, std::back_inserter(chromecasts),
-        [](const auto& device) { return device.kind == "chromecast"; });
+        [](const auto& device) { return device.kind == "chromecast" || device.kind == "dlna" || device.kind == "peer"; });
     return chromecasts;
 }
 
 void Discover(CommandContext& context)
 {
-    context.out().Print("Looking for Chromecasts ...");
+    context.out().Print("Looking for TVs ...");
     context.session().RefreshDevices();
 
     // Discovery is under way once the session says so, done once it no
@@ -55,12 +57,13 @@ void PrintDevices(const CommandContext& context)
     const auto chromecasts = Chromecasts(state);
     if (chromecasts.empty())
     {
-        context.out().Print("No Chromecasts found.");
+        context.out().Print("No TVs found.");
     }
     for (std::size_t i = 0; i < chromecasts.size(); ++i)
     {
         const auto& device = chromecasts[i];
-        context.out().Print("{:>4}. {}  {}{}", i + 1, device.name, device.receiverId,
+        context.out().Print("{:>4}. {}  {}{}", i + 1, device.name,
+            device.kind == "peer" ? "(paired Mango)" : device.kind == "dlna" ? "(DLNA, " + device.ipAddress + ")" : device.receiverId,
             device.receiverId == state.selectedReceiverId ? "  (selected)" : "");
     }
 }
@@ -214,7 +217,7 @@ std::optional<mango::SessionDevice> RequireDevice(CommandContext& context)
     const auto selected = std::ranges::find(chromecasts, state.selectedReceiverId, &mango::SessionDevice::receiverId);
     if (selected == chromecasts.end())
     {
-        context.out().Print("{}", chromecasts.empty() ? "No Chromecasts found." : "No TV selected. Pick one with use <tv>.");
+        context.out().Print("{}", chromecasts.empty() ? "No TVs found." : "No TV selected. Pick one with use <tv>.");
         return std::nullopt;
     }
     return *selected;
@@ -222,7 +225,7 @@ std::optional<mango::SessionDevice> RequireDevice(CommandContext& context)
 
 void RegisterCastCommands(CommandTable& table, CommandContext& context)
 {
-    table.Add({"devices", "", "Find Chromecasts on the network", [&context](const Args&) { ListDevices(context); }});
+    table.Add({"devices", "", "Find TVs (Chromecast, DLNA) on the network", [&context](const Args&) { ListDevices(context); }});
     table.Add({"use", "<tv>", "Select the TV to cast to", [&context](const Args& args) { UseDevice(context, args); }});
     table.Add({"tv", "", "What the selected TV is playing", [&context](const Args&) { ShowTvStatus(context); }});
     table.Add({"pause", "", "Pause the TV", [&context](const Args&) { Toggle(context, "Playing"); }});

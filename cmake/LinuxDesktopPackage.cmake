@@ -57,7 +57,7 @@ endforeach()
 #
 set(CPACK_GENERATOR "DEB;TGZ")
 set(CPACK_PACKAGE_NAME "mango-desktop")
-set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+set(CPACK_PACKAGE_VERSION "${MANGO_APP_VERSION}")
 set(CPACK_PACKAGE_VENDOR "Mango")
 set(CPACK_PACKAGE_CONTACT "Mango developers")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Streams local videos to Chromecast TVs (desktop app)")

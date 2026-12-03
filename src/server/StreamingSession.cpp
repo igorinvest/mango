@@ -30,7 +30,7 @@ void StreamingSession::Enable(bool listenOnlyWhileStreaming)
     m_listenOnlyWhileStreaming = listenOnlyWhileStreaming;
     m_watchdog = std::thread([this] { WatchUntilDisabled(); });
 
-    if (listenOnlyWhileStreaming)
+    if (!AlwaysListensLocked())
     {
         Log::Info(LogCategory::Server, "ready; listening starts with the first stream");
         return;
@@ -42,12 +42,24 @@ void StreamingSession::SetListenOnlyWhileStreaming(bool enabled)
 {
     std::lock_guard lock(m_mutex);
     m_listenOnlyWhileStreaming = enabled;
+    ApplyListenModeLocked();
+}
+
+void StreamingSession::SetHeldOpen(bool held)
+{
+    std::lock_guard lock(m_mutex);
+    m_heldOpen = held;
+    ApplyListenModeLocked();
+}
+
+void StreamingSession::ApplyListenModeLocked()
+{
     if (!m_enabled)
     {
         return;
     }
 
-    if (!enabled)
+    if (AlwaysListensLocked())
     {
         ListenLocked();
         return;
@@ -140,7 +152,7 @@ void StreamingSession::CloseIfDue()
 {
     // Always listening: only follow the LAN address (or retry a failed
     // bind) — Listen is a no-op while the address is unchanged.
-    if (!m_listenOnlyWhileStreaming)
+    if (AlwaysListensLocked())
     {
         ListenLocked();
         return;
@@ -160,4 +172,9 @@ void StreamingSession::CloseIfDue()
 void StreamingSession::SetRemoteHandler(ServerWrapper::RemoteHandler handler)
 {
     m_server.SetRemoteHandler(std::move(handler));
+}
+
+void StreamingSession::SetDlnaHandler(ServerWrapper::RemoteHandler handler)
+{
+    m_server.SetDlnaHandler(std::move(handler));
 }

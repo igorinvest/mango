@@ -92,6 +92,8 @@ class FFmpegArgumentFormatter
     [[nodiscard]] static std::vector<std::string> BuildDashOptions(
         double fps, const StreamProfile& profile);
 
+    [[nodiscard]] static std::vector<std::string> BuildProgressiveOptions(
+        double fps, const StreamProfile& profile);
     [[nodiscard]] static std::vector<std::string> BuildHlsOptions(
         double fps, const StreamProfile& profile);
 

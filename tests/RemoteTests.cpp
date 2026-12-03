@@ -408,8 +408,9 @@ void WireFormatIsPinned()
               R"("audioCodecs":["aac"],"videoPixFmt":["yuv420p"],"audioCodec":["aac"]}}})",
         "hello");
 
-    const PairedPeer peer{.deviceId = "d", .publicKey = "k", .name = "n", .pairedAtUnixSeconds = 1};
-    Check(signaling::Write(peer) == R"({"deviceId":"d","publicKey":"k","name":"n","pairedAtUnixSeconds":1})",
+    const PairedPeer peer{.deviceId = "d", .publicKey = "k", .name = "n", .pairedAtUnixSeconds = 1, .allowPush = false};
+    Check(signaling::Write(peer) ==
+              R"({"deviceId":"d","publicKey":"k","name":"n","pairedAtUnixSeconds":1,"allowPush":false})",
         "clients.json / sources.json entry");
 }
 
@@ -721,7 +722,7 @@ std::string LiveSignalingUrl()
 struct LiveDevice
 {
     explicit LiveDevice(const std::string& name)
-        : remote(mango::RemoteOptions{.folder = FreshTempFolder(name), .signalingUrl = LiveSignalingUrl(), .useSettings = false})
+        : remote(mango::RemoteOptions{.folder = FreshTempFolder(name), .signalingUrl = LiveSignalingUrl(), .useSettings = false, .localNetwork = false})
     {
         remote.SetAppVersion("test-" + name);
         remote.Start();
@@ -743,7 +744,7 @@ struct LiveDevice
 void StreamingAllowedState()
 {
     mango::RemoteStreaming remote(
-        mango::RemoteOptions{.folder = FreshTempFolder("allowed"), .signalingUrl = {}, .useSettings = false});
+        mango::RemoteOptions{.folder = FreshTempFolder("allowed"), .signalingUrl = {}, .useSettings = false, .localNetwork = false});
     remote.Start();
     const auto allowed = [&remote]
     {
@@ -853,6 +854,11 @@ struct FakeHost final : RemoteHost
         return hosted;
     }
     std::optional<std::string> ServerUrl() override { return url; }
+    bool WriteDirectProbe(const std::string&, const std::string& value) override
+    {
+        directProbe = value;
+        return true;
+    }
     std::string CurrentStreamFastHash() override { return startedFastHash; }
     mango::TranscodeStatus CurrentTranscode() override
     {
@@ -868,6 +874,7 @@ struct FakeHost final : RemoteHost
 
     std::string url;
     std::string startedFastHash;
+    std::string directProbe;
     bool startedWithEncoding = false;
     TrackRequest startedTracks;
     std::atomic<double> lastPosition{-1.0};

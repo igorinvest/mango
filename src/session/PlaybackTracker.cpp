@@ -19,7 +19,7 @@ bool PlaybackTracker::IsControllable(const CastPlaybackStatus& status)
     return status.state == "Playing" || status.state == "Paused" || status.state == "Buffering";
 }
 
-void PlaybackTracker::SetDevice(std::optional<CastDevice> device)
+void PlaybackTracker::SetDevice(std::optional<ReceiverDevice> device)
 {
     m_thread.Cancel(m_timer);
     m_timer = 0;
@@ -56,7 +56,7 @@ void PlaybackTracker::QueryNow()
     Poll(*m_device, m_context(), m_generation);
 }
 
-void PlaybackTracker::Poll(const CastDevice& device, const PollContext& context, std::uint64_t generation)
+void PlaybackTracker::Poll(const ReceiverDevice& device, const PollContext& context, std::uint64_t generation)
 {
     m_worker.Run(
         [this, device, context, generation]

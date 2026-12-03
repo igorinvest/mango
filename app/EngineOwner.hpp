@@ -26,8 +26,8 @@ class EngineOwner
     EngineOwner(const EngineOwner&) = delete;
     EngineOwner& operator=(const EngineOwner&) = delete;
 
-    // Starts the engine and prints the banner; ffmpeg's lines follow when
-    // it's found.
+    // Starts the engine and prints the banner and the settings; ffmpeg's
+    // lines follow when it's found.
     void Start();
     void Stop();
 
@@ -35,6 +35,8 @@ class EngineOwner
     [[nodiscard]] bool QuitRequested() const { return m_context.quitRequested; }
 
    private:
+    void PrintStartupSettings();
+
     mango::Engine m_engine;
     SessionWatcher m_watcher;
     RemoteWatcher m_remote;

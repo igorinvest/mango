@@ -8,7 +8,6 @@
 
 #include "SessionCore.hpp"
 #include "log/Log.hpp"
-#include "pipeline/stream/profiles/DeviceProfiles.hpp"
 
 namespace mango
 {
@@ -23,8 +22,6 @@ struct SessionSubtitleTrackRef
 
 namespace
 {
-
-constexpr auto kDashContentType = "application/dash+xml";
 
 std::string DescribeSubtitle(int index) { return index >= 0 ? std::to_string(index) : "off"; }
 
@@ -158,6 +155,13 @@ std::vector<TrackChoice> SessionCore::BuildTrackChoices() const
 bool SessionCore::StartStream(
     const LibraryEntry& entry, const TrackRequest& tracks, StartIntent intent, std::optional<double> startSeconds)
 {
+    // A paired Mango's device: that Mango starts the stream.
+    const auto device = SelectedDevice();
+    if (device && device->start == ReceiverStart::AskPeer)
+    {
+        PushToPeer(*device, entry, tracks, intent, startSeconds);
+        return true;
+    }
     if (m_starter.IsStarting() || !m_backend->GetStatus().isRunning)
     {
         Log::Info(LogCategory::UI, "Play {} ignored: {}", entry.fastHash,
@@ -168,7 +172,6 @@ bool SessionCore::StartStream(
     // This same file, from this server, is what the TV plays right now —
     // so a subtitle change can switch in place, or at least resume there.
     const auto live = LivePosition(entry.fastHash);
-    const auto device = SelectedCastDevice();
     const bool inPlace = intent == StartIntent::SubtitleInPlace && live && device;
 
     StreamRequest request{
@@ -176,10 +179,11 @@ bool SessionCore::StartStream(
         .tracks = tracks,
         .intent = intent,
         .startSeconds = startSeconds.value_or(StartPosition(entry, intent, live)),
-        .playlist = IsAirPlaySelected() ? PlaylistType::HLS : PlaylistType::DASH,
-        .deviceKey = device ? DeviceProfiles::ChromecastKey(device->castId) : "",
+        .playlist = device ? device->playlist : (IsLocalPlayerSelected() ? PlaylistType::HLS : PlaylistType::DASH),
+        .deviceKey = device ? device->profileKey : LocalDeviceKey(),
         .inPlaceDevice = inPlace ? device : std::nullopt,
-        .handsOver = IsAirPlaySelected() || device.has_value(),
+        .handsOver = IsLocalPlayerSelected() || device.has_value(),
+        .forLocalPlayer = IsLocalPlayerSelected(),
     };
     return m_starter.Start(std::move(request));
 }
@@ -199,8 +203,8 @@ double SessionCore::StartPosition(const LibraryEntry& entry, StartIntent intent,
 std::optional<double> SessionCore::LivePosition(const std::string& fastHash) const
 {
     const auto& status = m_tracker.Status();
-    if (!SelectedCastDevice() || !status || !status->isFromThisServer || !PlaybackTracker::IsControllable(*status) ||
-        m_playing.target != "chromecast" || m_playing.fastHash != fastHash)
+    if (!SelectedDevice() || !status || !status->isFromThisServer || !PlaybackTracker::IsControllable(*status) ||
+        !IsPolledTarget(m_playing.target) || m_playing.fastHash != fastHash)
     {
         return std::nullopt;
     }
@@ -209,7 +213,7 @@ std::optional<double> SessionCore::LivePosition(const std::string& fastHash) con
 
 void SessionCore::OnSwitchedInPlace(const StreamRequest& request, const StreamInitiation& result)
 {
-    NotePlaying(request, result, "chromecast");
+    NotePlaying(request, result, request.inPlaceDevice ? request.inPlaceDevice->kind : std::string());
 
     // So the new track shows without waiting for the next poll.
     m_tracker.QueryNow();
@@ -218,18 +222,20 @@ void SessionCore::OnSwitchedInPlace(const StreamRequest& request, const StreamIn
 
 void SessionCore::OnStreamReady(const StreamRequest& request, const StreamInitiation& result)
 {
-    if (request.playlist == PlaylistType::HLS)
+    if (request.forLocalPlayer)
     {
         HandOverLocal(request, result);
+        FinishPush(request.entry.fastHash, "");
         return;
     }
 
-    const auto device = SelectedCastDevice();
-    NotePlaying(request, result, device ? "chromecast" : "");
+    const auto device = SelectedDevice();
+    NotePlaying(request, result, device ? device->kind : "");
     if (device)
     {
         LoadOnTv(*device, request, result);
     }
+    FinishPush(request.entry.fastHash, "");
     PublishNowPlaying();
 }
 
@@ -238,6 +244,7 @@ void SessionCore::OnStreamFailed(const StreamRequest& request, const std::string
     auto params = TitleParams(request.entry.fastHash);
     params["error"] = error.empty() ? "unknown" : error;
     ShowNotice(NoticeCode::StreamStartFailed, std::move(params), request.entry.fastHash);
+    FinishPush(request.entry.fastHash, error.empty() ? "unknown" : error);
     PublishNowPlaying();
     HandleStreamStartFailure(request.entry.fastHash, error);
 }
@@ -257,14 +264,23 @@ void SessionCore::NotePlaying(const StreamRequest& request, const StreamInitiati
 
 void SessionCore::HandOverLocal(const StreamRequest& request, const StreamInitiation& result)
 {
-    NotePlaying(request, result, "airplay");
-    m_local = LocalPlayback{result.serverUrl + "/stream/" + result.streamAddress, request.startSeconds,
-        m_local.playbackId + 1, request.startSeconds};
-    Log::Info(LogCategory::App, "AirPlay player gets {} from {:.1f}", m_local.url, request.startSeconds);
+    const auto kind = m_localPlayer ? m_localPlayer->kind : std::string("airplay");
+    NotePlaying(request, result, kind);
+    // A push opens the player full screen: the computer may be by a TV.
+    const bool pushed = m_push && m_push->entryId == request.entry.fastHash;
+    LocalPlayback local;
+    local.url = result.serverUrl + "/stream/" + result.streamAddress;
+    local.startSeconds = request.startSeconds;
+    local.playbackId = m_local.playbackId + 1;
+    local.positionSeconds = request.startSeconds;
+    local.fullScreen = pushed;
+    local.commandId = m_local.commandId;
+    m_local = std::move(local);
+    Log::Info(LogCategory::App, "{} player gets {} from {:.1f}", kind, m_local.url, request.startSeconds);
     PublishNowPlaying();
 }
 
-void SessionCore::LoadOnTv(const CastDevice& device, const StreamRequest& request, const StreamInitiation& result)
+void SessionCore::LoadOnTv(const ReceiverDevice& device, const StreamRequest& request, const StreamInitiation& result)
 {
     if (m_loading)
     {
@@ -273,15 +289,22 @@ void SessionCore::LoadOnTv(const CastDevice& device, const StreamRequest& reques
     }
     m_loading = true;
 
-    const CastLoadRequest load{
+    const ReceiverLoadRequest load{
         .contentUrl = result.serverUrl + "/stream/" + result.streamAddress,
-        .contentType = kDashContentType,
+        .playlist = request.playlist,
         .title = request.entry.title,
         .fastHash = request.entry.fastHash,
         .subtitleTracksJson = SubtitleTracksJson(request.entry, result),
         .activeSubtitleTrackIndex = result.subtitleTrackId,
         .startTimeSeconds = request.startSeconds,
     };
+
+    m_directWatch.Disarm();
+    m_directLoad.reset();
+    if (result.path == "direct")
+    {
+        m_directLoad = DirectLoad{device, request, result};
+    }
 
     // Up to ~6 s for a cold receiver launch.
     m_commandWorker.Run(
@@ -299,10 +322,72 @@ void SessionCore::OnLoaded(const std::string& result)
     {
         ShowNotice(NoticeCode::DeviceUnreachable, {{"device", SelectedDeviceName()}}, m_playing.fastHash);
     }
+    if (m_directLoad && result != "Unreachable")
+    {
+        m_directWatch.Arm(m_directLoad->request.entry.fastHash, m_directLoad->request.startSeconds,
+            DirectFallbackWatch::Clock::now());
+    }
 
     // So the new session shows without waiting for the next poll.
     m_tracker.QueryNow();
     PublishNowPlaying();
+}
+
+// ---- Direct playback's fallback to the relay --------------------------------
+
+void SessionCore::CheckDirectPlayback(const PolledStatus& polled)
+{
+    if (!m_directLoad || !m_directWatch.IsArmed() || polled.device.receiverId != m_directLoad->device.receiverId)
+    {
+        return;
+    }
+
+    switch (m_directWatch.OnStatus(polled.status, DirectFallbackWatch::Clock::now()))
+    {
+        case DirectFallbackWatch::Verdict::Watching: return;
+        case DirectFallbackWatch::Verdict::Playing:
+            Log::Info(LogCategory::Remote, "{} plays straight from the peer", m_directLoad->request.entry.fastHash);
+            m_directLoad.reset();
+            return;
+        case DirectFallbackWatch::Verdict::FallBack: FallBackToRelay(); return;
+    }
+}
+
+// Once per playback: a relay that fails too shows its error as any LOAD.
+// The peer's stream keeps running, so nothing is converted again.
+void SessionCore::FallBackToRelay()
+{
+    const auto load = *std::exchange(m_directLoad, std::nullopt);
+    const auto resumeSeconds = m_directWatch.ResumeSeconds();
+    Log::Warning(LogCategory::Remote, "{}: {} didn't play it from the peer; reloading through the relay at {:.1f}",
+        load.request.entry.fastHash, load.device.name, resumeSeconds);
+
+    m_commandWorker.Run(
+        [this, load, resumeSeconds]
+        {
+            const auto serverUrl = m_backend->FallBackToRelay(load.request.entry.fastHash, load.request.deviceKey);
+            Post([this, load, resumeSeconds, serverUrl] { OnRelayUrl(load, resumeSeconds, serverUrl); });
+        });
+}
+
+void SessionCore::OnRelayUrl(
+    const DirectLoad& load, double resumeSeconds, const std::optional<std::string>& serverUrl)
+{
+    const auto selected = SelectedDevice();
+    if (!serverUrl || m_playing.fastHash != load.request.entry.fastHash || !selected ||
+        selected->receiverId != load.device.receiverId)
+    {
+        Log::Info(LogCategory::Remote, "no relay reload of {}: {}", load.request.entry.fastHash,
+            serverUrl ? "playback moved on" : "no relay");
+        return;
+    }
+
+    auto request = load.request;
+    request.startSeconds = resumeSeconds;
+    auto result = load.result;
+    result.serverUrl = *serverUrl;
+    result.path = "relay";
+    LoadOnTv(*selected, request, result);
 }
 
 // Every subtitle track the file has, so a later switch can happen in place —
@@ -318,11 +403,11 @@ std::string SessionCore::SubtitleTracksJson(const LibraryEntry& entry, const Str
     return glz::write_json(tracks).value_or("[]");
 }
 
-// ---- Cast commands ---------------------------------------------------------
+// ---- Device commands -------------------------------------------------------
 
 void SessionCore::PlayPause()
 {
-    const auto device = SelectedCastDevice();
+    const auto device = SelectedDevice();
     const auto& status = m_tracker.Status();
     if (!device || !status || m_commandInFlight)
     {
@@ -333,13 +418,13 @@ void SessionCore::PlayPause()
     const bool shouldPause = status->state == "Playing";
     Log::Info(LogCategory::UI, "{} on {} (TV state {})", shouldPause ? "Pause" : "Play", device->name, status->state);
     RunCommand(*device,
-        [this, shouldPause](const CastDevice& target)
+        [this, shouldPause](const ReceiverDevice& target)
         { return shouldPause ? m_backend->Pause(target) : m_backend->Play(target); });
 }
 
 void SessionCore::Stop()
 {
-    const auto device = SelectedCastDevice();
+    const auto device = SelectedDevice();
     if (!device || m_commandInFlight)
     {
         Log::Info(LogCategory::UI, "Stop ignored: {}", CommandBlocker());
@@ -350,6 +435,9 @@ void SessionCore::Stop()
     Log::Info(LogCategory::UI, "Stop on {} at {:.1f} ({})", device->name, status ? status->currentTimeSeconds : 0.0,
         m_playing.fastHash.empty() ? "nothing playing" : m_playing.fastHash);
 
+    m_directWatch.Disarm();
+    m_directLoad.reset();
+
     // Before the command, so the IDLE it causes is never taken as the end
     // of the video (and never starts the next one).
     if (!m_playing.fastHash.empty())
@@ -358,12 +446,12 @@ void SessionCore::Stop()
     }
     CancelCountdown();
 
-    RunCommand(*device, [this](const CastDevice& target) { return m_backend->Stop(target); });
+    RunCommand(*device, [this](const ReceiverDevice& target) { return m_backend->Stop(target); });
 }
 
 void SessionCore::Seek(double positionSeconds)
 {
-    const auto device = SelectedCastDevice();
+    const auto device = SelectedDevice();
     if (!device)
     {
         Log::Info(LogCategory::UI, "Seek to {:.1f} ignored: {}", positionSeconds, CommandBlocker());
@@ -381,7 +469,7 @@ void SessionCore::Seek(double positionSeconds)
     RunSeek(*device, positionSeconds);
 }
 
-void SessionCore::RunSeek(const CastDevice& device, double positionSeconds)
+void SessionCore::RunSeek(const ReceiverDevice& device, double positionSeconds)
 {
     const auto& status = m_tracker.Status();
     const auto* entry = FindEntry(m_playing.fastHash);
@@ -391,7 +479,7 @@ void SessionCore::RunSeek(const CastDevice& device, double positionSeconds)
 
     const auto playing = m_playing;
     RunCommand(device,
-        [this, positionSeconds, playing](const CastDevice& target)
+        [this, positionSeconds, playing](const ReceiverDevice& target)
         {
             const auto result = m_backend->Seek(target, positionSeconds);
 
@@ -408,7 +496,7 @@ void SessionCore::RunSeek(const CastDevice& device, double positionSeconds)
         });
 }
 
-void SessionCore::RunCommand(const CastDevice& device, std::function<std::string(const CastDevice&)> send)
+void SessionCore::RunCommand(const ReceiverDevice& device, std::function<std::string(const ReceiverDevice&)> send)
 {
     m_commandInFlight = true;
     PublishNowPlaying();
@@ -421,7 +509,7 @@ void SessionCore::RunCommand(const CastDevice& device, std::function<std::string
         });
 }
 
-void SessionCore::OnCommandDone(const CastDevice& device, const std::string& result)
+void SessionCore::OnCommandDone(const ReceiverDevice& device, const std::string& result)
 {
     m_commandInFlight = false;
     if (result == "Unreachable")
@@ -429,8 +517,8 @@ void SessionCore::OnCommandDone(const CastDevice& device, const std::string& res
         ShowNotice(NoticeCode::DeviceUnreachable, {{"device", SelectedDeviceName()}}, m_playing.fastHash);
     }
 
-    const auto selected = SelectedCastDevice();
-    if (m_pendingSeek && selected && selected->ipAddress == device.ipAddress && selected->port == device.port)
+    const auto selected = SelectedDevice();
+    if (m_pendingSeek && selected && selected->receiverId == device.receiverId)
     {
         const auto position = *m_pendingSeek;
         m_pendingSeek.reset();
@@ -446,9 +534,9 @@ void SessionCore::OnCommandDone(const CastDevice& device, const std::string& res
 
 std::string SessionCore::CommandBlocker() const
 {
-    if (!SelectedCastDevice())
+    if (!SelectedDevice())
     {
-        return "no Chromecast selected";
+        return "no device selected";
     }
     return m_commandInFlight ? "a cast command is in flight" : "";
 }
@@ -460,13 +548,14 @@ PollContext SessionCore::MakePollContext() const
     PollContext context;
     context.token = m_autoplay.Token();
 
-    if (m_playing.target == "chromecast" && !m_playing.fastHash.empty())
+    if (IsPolledTarget(m_playing.target) && !m_playing.fastHash.empty())
     {
         context.progress = TrackChoice{m_playing.fastHash, m_playing.audioTrackId, m_playing.subtitleTrackId};
 
         // While a stream is starting or loading, the receiver still reports
-        // the previous session: nothing to judge an end by.
-        if (!m_starter.IsStarting() && !m_loading)
+        // the previous session: nothing to judge an end by. A direct load's
+        // error isn't an end either: it's reloaded through the relay.
+        if (!m_starter.IsStarting() && !m_loading && !m_directWatch.IsArmed())
         {
             context.judgedFastHash = m_playing.fastHash;
         }
@@ -476,6 +565,7 @@ PollContext SessionCore::MakePollContext() const
 
 void SessionCore::OnPolledStatus(const PolledStatus& polled)
 {
+    CheckDirectPlayback(polled);
     RestoreFromTv(polled.status);
     if (!polled.context.judgedFastHash.empty())
     {
@@ -502,8 +592,14 @@ void SessionCore::RestoreFromTv(const CastPlaybackStatus& status)
         return;
     }
 
+    const auto device = SelectedDevice();
+    if (!device)
+    {
+        return;
+    }
+
     const TrackChoice tracks{entry->fastHash, entry->defaultAudioTrackId, entry->defaultSubtitleTrackId};
-    m_playing = Playing{entry->fastHash, tracks.audioTrackId, tracks.subtitleTrackId, "chromecast"};
+    m_playing = Playing{entry->fastHash, tracks.audioTrackId, tracks.subtitleTrackId, device->kind};
 
     const auto section = std::ranges::find_if(m_library.sections, [&](const LibrarySection& candidate)
         { return candidate.kind == "folder" && std::ranges::contains(candidate.fastHashes, entry->fastHash); });
@@ -523,7 +619,7 @@ void SessionCore::ShowEndNotice(const std::string& endKind, const std::string& f
         ShowNotice(NoticeCode::PlaybackFinished, std::move(params), fastHash);
         return;
     }
-    if (const auto device = SelectedDeviceName(); !device.empty() && m_playing.target == "chromecast")
+    if (const auto device = SelectedDeviceName(); !device.empty() && IsPolledTarget(m_playing.target))
     {
         params["device"] = device;
     }
@@ -560,7 +656,7 @@ void SessionCore::OnEndVerdict(const std::string& endKind, const std::string& fa
 
 void SessionCore::ReportLocalPlayback(double positionSeconds, bool ended)
 {
-    if (m_playing.target != "airplay" || m_playing.fastHash.empty())
+    if (!IsLocalTarget(m_playing.target) || m_playing.fastHash.empty())
     {
         return;
     }
@@ -582,7 +678,8 @@ void SessionCore::ReportLocalPlayback(double positionSeconds, bool ended)
         return;
     }
 
-    Log::Info(LogCategory::UI, "AirPlay: played to end at {:.1f}", positionSeconds);
+    Log::Info(LogCategory::UI, "{}: played to end at {:.1f}", m_playing.target, positionSeconds);
+    m_local.ended = true;
     // AVPlayer also "ends" at the end of a conversion that died halfway:
     // the engine judges by the position.
     m_statusWorker.Run(
@@ -595,7 +692,8 @@ void SessionCore::ReportLocalPlayback(double positionSeconds, bool ended)
 
 void SessionCore::LocalPlayerClosed()
 {
-    Log::Info(LogCategory::UI, "AirPlay player closed ({})", m_playing.fastHash.empty() ? "none" : m_playing.fastHash);
+    Log::Info(LogCategory::UI, "{} player closed ({})", m_playing.target.empty() ? "local" : m_playing.target,
+        m_playing.fastHash.empty() ? "none" : m_playing.fastHash);
     m_local.url.clear();
     CancelCountdown();
     PublishNowPlaying();

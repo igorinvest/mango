@@ -3,6 +3,7 @@
 #include <print>
 #include <string_view>
 
+#include "AppVersion.hpp"
 #include "console/ConsoleText.hpp"
 #include "console/Output.hpp"
 #include "control/ControlClient.hpp"
@@ -83,6 +84,8 @@ void RunPrompt(EngineOwner& owner, Output& terminal)
 // its stdout is the journal.
 int RunEngine(const std::filesystem::path& socketPath, bool service)
 {
+    // First line in the terminal and in the service's journal.
+    std::println("Mango {}", MANGO_APP_VERSION);
     StdoutOutput terminal;
     ControlServer server(socketPath, Hello(service), service ? nullptr : &terminal);
     EngineOwner owner(server.Events());
@@ -108,6 +111,11 @@ int RunEngine(const std::filesystem::path& socketPath, bool service)
 
 int RunLinux(int argc, char** argv)
 {
+    if (HasArgument(argc, argv, "--version"))
+    {
+        std::println("Mango {}", MANGO_APP_VERSION);
+        return 0;
+    }
     const bool service = HasArgument(argc, argv, "--service");
     const auto socketPath = ControlSocketPath();
     if (!service)

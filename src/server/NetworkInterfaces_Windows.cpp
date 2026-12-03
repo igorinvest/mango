@@ -101,7 +101,8 @@ std::vector<NetworkInterface> ListNetworkInterfaces()
             auto ipv4 = ToString(unicast->Address);
             if (!ipv4.empty())
             {
-                interfaces.push_back({name, std::move(ipv4), KindOf(*adapter)});
+                interfaces.push_back(
+                    {name, std::move(ipv4), KindOf(*adapter), static_cast<int>(unicast->OnLinkPrefixLength)});
             }
         }
     }

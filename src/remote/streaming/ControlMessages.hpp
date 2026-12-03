@@ -41,6 +41,13 @@ struct InitiateRequest
 // can serve, the ones B may declare to the TV; hasCover tells whether
 // /cover/<streamId> has an image. audioTrackId/subtitleTrackId are the
 // tracks the stream plays (-1: none), chosen or picked by A.
+//
+// directUrl is A's own "http://<ip>:<port>" for this stream, where a TV on
+// A's network can fetch it without B's relay; empty when A doesn't offer
+// it. directProbe is a random value A serves as
+// <directUrl>/stream/<streamId>/direct-probe.txt, so B can tell it reached
+// this stream on A and not another device at the same private address
+// (see DirectPath). An older B ignores both.
 struct InitiateResult
 {
     std::string type = "initiateResult";
@@ -55,6 +62,8 @@ struct InitiateResult
     bool hasCover = false;
     int audioTrackId = -1;
     int subtitleTrackId = -1;
+    std::string directUrl;
+    std::string directProbe;
 };
 
 // B → A: the TV was told to play fastHash from startSeconds.
@@ -121,7 +130,8 @@ struct glz::meta<mango::remote::InitiateResult>
     static constexpr auto value = object("type", &T::type, "requestId", &T::requestId, "success", &T::success, "error",
         &T::error, "streamId", &T::streamId, "streamAddress", &T::streamAddress, "subtitleAddress",
         &T::subtitleAddress, "startedNewTranscode", &T::startedNewTranscode, "subtitleTracks", &T::subtitleTracks,
-        "hasCover", &T::hasCover, "audioTrackId", &T::audioTrackId, "subtitleTrackId", &T::subtitleTrackId);
+        "hasCover", &T::hasCover, "audioTrackId", &T::audioTrackId, "subtitleTrackId", &T::subtitleTrackId,
+        "directUrl", &T::directUrl, "directProbe", &T::directProbe);
 };
 
 template <>

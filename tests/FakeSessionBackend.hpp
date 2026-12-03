@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <condition_variable>
 #include <format>
 #include <functional>
@@ -22,13 +23,19 @@ class FakeSessionBackend final : public mango::SessionBackend
     std::vector<mango::LibraryFolderEntry> folders;
     // No ffmpeg: the session shows ffmpegMissing after Start.
     bool mediaToolsMissing = false;
-    std::vector<mango::CastDevice> devices{{"Living Room", "10.0.0.5", 8009}};
+    std::vector<mango::ReceiverDevice> devices{
+        {.receiverId = "10.0.0.5:8009", .kind = "chromecast", .name = "Living Room", .ipAddress = "10.0.0.5", .port = 8009}};
     mango::CastPlaybackStatus tvStatus{.state = "Idle"};
     std::map<std::string, std::string> initiateErrors;  // fastHash -> error
     bool startedNewTranscode = false;
     int streamStartDelayMs = 0;
     bool streamStartReady = false;
     std::string subtitleSwitchResult = "Success";
+    // InitiateStream answers path "direct" from this serverUrl; empty: no path.
+    std::string directServerUrl;
+    // A paired Mango's devices, and what a push to them answers.
+    std::vector<mango::ReceiverDevice> peerDevices;
+    std::string pushError;
     std::map<std::string, std::string> sessionSettings;
     mango::SettingsState settings;
 
@@ -134,6 +141,18 @@ class FakeSessionBackend final : public mango::SessionBackend
     {
         Locked([&] { settings.listenOnlyWhileStreaming = enabled; });
     }
+    void SetDlnaServerEnabled(bool enabled) override { Locked([&] { settings.dlnaServerEnabled = enabled; }); }
+    void SetDeviceKindEnabled(const std::string& kind, bool enabled) override
+    {
+        Locked(
+            [&]
+            {
+                auto& value = kind == "chromecast" ? settings.searchChromecast
+                              : kind == "dlna"     ? settings.searchDlna
+                                                   : settings.showLocalPlayer;
+                value = enabled;
+            });
+    }
     void SetLogDebug(bool enabled) override { Locked([&] { settings.logDebug = enabled; }); }
     void SetShowSystemNotifications(bool enabled) override
     {
@@ -228,7 +247,29 @@ class FakeSessionBackend final : public mango::SessionBackend
         result.serverUrl = "http://10.0.0.2:8080";
         result.streamAddress = result.streamId + "/index.mpd";
         result.startedNewTranscode = startedNewTranscode;
+        if (!directServerUrl.empty())
+        {
+            result.serverUrl = directServerUrl;
+            result.path = "direct";
+        }
         return result;
+    }
+    std::vector<mango::ReceiverDevice> PeerTargetDevices() override
+    {
+        std::lock_guard lock(m_mutex);
+        return peerDevices;
+    }
+    std::string AskToPlay(const mango::ReceiverDevice& device, const std::string& fastHash, double startSeconds,
+        const TrackRequest&) override
+    {
+        Record(std::format("push {} start={:.0f} device={}", fastHash, startSeconds, device.receiverId));
+        std::lock_guard lock(m_mutex);
+        return pushError;
+    }
+    std::optional<std::string> FallBackToRelay(const std::string& fastHash, const std::string& deviceKey) override
+    {
+        Record(std::format("relay {} {}", fastHash, deviceKey));
+        return "http://10.0.0.2:8080/remote/peer";
     }
     int StreamStartDelayMs() override
     {
@@ -260,30 +301,40 @@ class FakeSessionBackend final : public mango::SessionBackend
     std::string ClassifyLocalEnd(const std::string&, double, const std::string&) override { return "Finished"; }
     void NotifyStoppedByUser(const std::string& fastHash) override { Record("stoppedByUser " + fastHash); }
 
-    mango::CastDiscoveryResult DiscoverDevices() override
+    // Like the receiver registry: a Chromecast or DLNA TV only when its kind
+    // is asked for. Other (test) kinds are always found.
+    mango::ReceiverDiscovery DiscoverDevices(const std::vector<std::string>& kinds) override
     {
         std::lock_guard lock(m_mutex);
-        return {devices, true};
+        mango::ReceiverDiscovery found{.devices = {}, .succeeded = true};
+        std::ranges::copy_if(devices, std::back_inserter(found.devices),
+            [&kinds](const mango::ReceiverDevice& device)
+            {
+                const bool switchable = device.kind == "chromecast" || device.kind == "dlna";
+                return !switchable || std::ranges::contains(kinds, device.kind);
+            });
+        return found;
     }
-    mango::CastPlaybackStatus QueryStatus(const mango::CastDevice&) override
+    mango::CastPlaybackStatus QueryStatus(const mango::ReceiverDevice&) override
     {
         std::lock_guard lock(m_mutex);
         return tvStatus;
     }
-    std::string Play(const mango::CastDevice&) override { return Command("play"); }
-    std::string Pause(const mango::CastDevice&) override { return Command("pause"); }
-    std::string Stop(const mango::CastDevice&) override { return Command("stop"); }
-    std::string Seek(const mango::CastDevice&, double positionSeconds) override
+    std::string Play(const mango::ReceiverDevice&) override { return Command("play"); }
+    std::string Pause(const mango::ReceiverDevice&) override { return Command("pause"); }
+    std::string Stop(const mango::ReceiverDevice&) override { return Command("stop"); }
+    std::string Seek(const mango::ReceiverDevice&, double positionSeconds) override
     {
         return Command(std::format("seek {:.0f}", positionSeconds));
     }
-    std::string Load(const mango::CastDevice&, const mango::CastLoadRequest& request) override
+    std::string Load(const mango::ReceiverDevice&, const mango::ReceiverLoadRequest& request) override
     {
         Record(std::format("load {} start={:.0f} sub={}", request.fastHash, request.startTimeSeconds,
             request.activeSubtitleTrackIndex));
+        Record("url " + request.contentUrl);
         return "Success";
     }
-    std::string SetSubtitleTrack(const mango::CastDevice&, const std::string& fastHash, int index) override
+    std::string SetSubtitleTrack(const mango::ReceiverDevice&, const std::string& fastHash, int index) override
     {
         Record(std::format("subtitle {} {}", fastHash, index));
         std::lock_guard lock(m_mutex);

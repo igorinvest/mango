@@ -37,16 +37,19 @@ struct StreamRequest
     double startSeconds = 0.0;
     PlaylistType playlist = PlaylistType::DASH;
 
-    // The TV's entry in device-profiles.json (see DeviceProfiles::
-    // ChromecastKey); empty uses the default settings.
+    // The device's entry in device-profiles.json (ReceiverDevice::
+    // profileKey); empty uses the default settings.
     std::string deviceKey;
 
     // Set to switch subtitles on this TV without reloading.
-    std::optional<CastDevice> inPlaceDevice;
+    std::optional<ReceiverDevice> inPlaceDevice;
 
     // Whether a player gets the stream (a TV or AirPlay): only then does a
     // fresh conversion get its head start.
     bool handsOver = false;
+
+    // The app's own player gets it, rather than a device.
+    bool forLocalPlayer = false;
 };
 
 struct StreamStarterCallbacks

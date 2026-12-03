@@ -52,9 +52,11 @@ std::string ShortId(const std::string& deviceId) { return deviceId.substr(0, 8);
 }  // namespace
 
 std::shared_ptr<PeerLink> PeerLink::Create(
-    PeerLinkContext& context, PairedPeer peer, bool offerer, std::string sessionId)
+    PeerLinkContext& context, PairedPeer peer, bool offerer, std::string sessionId, bool onLan)
 {
-    return std::shared_ptr<PeerLink>(new PeerLink(context, std::move(peer), offerer, std::move(sessionId)));
+    auto link = std::shared_ptr<PeerLink>(new PeerLink(context, std::move(peer), offerer, std::move(sessionId)));
+    link->m_onLan = onLan;
+    return link;
 }
 
 PeerLink::PeerLink(PeerLinkContext& context, PairedPeer peer, bool offerer, std::string sessionId)
@@ -66,8 +68,8 @@ PeerLink::~PeerLink() { Teardown(); }
 
 void PeerLink::Start()
 {
-    Log::Info(LogCategory::Remote, "link to {} ({}): {}", m_peer.name, ShortId(m_peer.deviceId),
-        m_offerer ? "offering" : "waiting for the offer");
+    Log::Info(LogCategory::Remote, "link to {} ({}): {}{}", m_peer.name, ShortId(m_peer.deviceId),
+        m_offerer ? "offering" : "waiting for the offer", m_onLan ? " on this network" : "");
     CreateConnection();
     ScheduleTimeout();
 
@@ -151,9 +153,12 @@ bool PeerLink::IsFinished(State state)
 void PeerLink::CreateConnection()
 {
     rtc::Configuration configuration;
-    for (const auto& server : m_context.iceServers)
+    if (!m_onLan)
     {
-        configuration.iceServers.emplace_back(server);
+        for (const auto& server : m_context.iceServers)
+        {
+            configuration.iceServers.emplace_back(server);
+        }
     }
 
     m_connection = std::make_shared<rtc::PeerConnection>(configuration);
