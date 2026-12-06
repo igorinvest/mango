@@ -9,8 +9,8 @@
 
 #include "../../Engine.hpp"
 
-// The control messages B and A exchange over the data channel after hello
-// (step 8 of docs/scope/hybrid_streaming_architecture.md). Requests to A
+// The control messages B and A exchange over the data channel after hello.
+// Requests to A
 // are built from what A's hello describes; A's answers are read ignoring
 // unknown keys, so a newer A can add fields. Every key is spelled out in
 // glz::meta at the end of this file: fields are only ever added. A request's

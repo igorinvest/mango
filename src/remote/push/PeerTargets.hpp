@@ -20,8 +20,7 @@ struct PeerTarget
 };
 
 // A's side: each client's targets while its link is up, and the latest
-// castStatus of each, for the session's peer devices (see
-// docs/scope/peer-push-scope.md, section 5). Safe from any thread.
+// castStatus of each, for the session's peer devices. Safe from any thread.
 class PeerTargets
 {
    public:

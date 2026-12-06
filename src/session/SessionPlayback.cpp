@@ -1,7 +1,6 @@
 // SessionCore's playback half: starting a stream and handing it to a player,
 // cast commands, the TV's status and folder autoplay. Ported from the apps
-// (ContentView.swift, MainWindow.xaml.cs); see
-// docs/scope/shared-app-session-scope.md.
+// (ContentView.swift, MainWindow.xaml.cs).
 
 #include <format>
 #include <glaze/glaze.hpp>
@@ -24,6 +23,27 @@ namespace
 {
 
 std::string DescribeSubtitle(int index) { return index >= 0 ? std::to_string(index) : "off"; }
+
+std::string AfterPrefix(const std::string& text, std::string_view prefix)
+{
+    return text.starts_with(prefix) ? text.substr(prefix.size()) : text;
+}
+
+// Where a stream for device plays, for its folder: a Chromecast by its TXT
+// id (its IP without one), a DLNA TV by its UDN.
+StreamDevice StreamDeviceOf(const ReceiverDevice& device)
+{
+    if (device.kind == "chromecast")
+    {
+        const auto castId = AfterPrefix(device.profileKey, "chromecast:");
+        return {.kind = device.kind, .id = castId.empty() ? device.ipAddress : castId, .name = device.name};
+    }
+    if (device.kind == "dlna")
+    {
+        return {.kind = device.kind, .id = AfterPrefix(device.receiverId, "dlna:"), .name = device.name};
+    }
+    return {.kind = device.kind, .id = device.receiverId, .name = device.name};
+}
 
 // A request's tracks for the log: "auto" for a kind the engine picks.
 std::string DescribeTracks(const TrackRequest& tracks)
@@ -184,6 +204,9 @@ bool SessionCore::StartStream(
         .inPlaceDevice = inPlace ? device : std::nullopt,
         .handsOver = IsLocalPlayerSelected() || device.has_value(),
         .forLocalPlayer = IsLocalPlayerSelected(),
+        .device = IsLocalPlayerSelected() ? StreamDevice{.kind = "local", .id = "", .name = m_localPlayer->name}
+                  : device                ? StreamDeviceOf(*device)
+                                          : StreamDevice{},
     };
     return m_starter.Start(std::move(request));
 }

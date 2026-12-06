@@ -29,6 +29,8 @@ std::vector<TestCase> LanRemoteTestCases();
 std::vector<TestCase> EncoderOptionTestCases();
 // tests/DlnaTests.cpp
 std::vector<TestCase> DlnaTestCases();
+// tests/StreamManagerTests.cpp
+std::vector<TestCase> StreamManagerTestCases();
 #if defined(__linux__)
 // tests/ControlTests_Linux.cpp
 std::vector<TestCase> ControlTestCases();

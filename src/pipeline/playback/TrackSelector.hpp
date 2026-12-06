@@ -10,8 +10,7 @@
 #include "../TrackRequest.hpp"
 #include "../MediaInfo.hpp"
 
-// Picks a stream's tracks (see docs/scope/track-selection-scope.md,
-// section 4). For each of audio and subtitles the first rule that gives a
+// Picks a stream's tracks. For each of audio and subtitles the first rule that gives a
 // track wins:
 //   1. chosen: the id the request carries (subtitles -1: off);
 //   2. per-file memory: the track last played in this file, if it exists;

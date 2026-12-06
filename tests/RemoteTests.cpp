@@ -838,9 +838,11 @@ struct FakeHost final : RemoteHost
         return {entry};
     }
     std::optional<fs::path> CoverFile(const std::string&) override { return std::nullopt; }
-    HostedStream StartStream(const std::string& fastHash, const TrackRequest& tracks, const StreamTarget& target) override
+    HostedStream StartStream(const std::string& fastHash, const TrackRequest& tracks, const StreamTarget& target,
+        const StreamDevice& device) override
     {
         startedFastHash = fastHash;
+        startedDevice = device;
         startedTracks = tracks;
         startedWithEncoding = target.encoding.has_value();
         HostedStream hosted;
@@ -859,23 +861,24 @@ struct FakeHost final : RemoteHost
         directProbe = value;
         return true;
     }
-    std::string CurrentStreamFastHash() override { return startedFastHash; }
-    mango::TranscodeStatus CurrentTranscode() override
+    std::string CurrentStreamFastHash(const std::string&) override { return startedFastHash; }
+    mango::TranscodeStatus CurrentTranscode(const std::string&) override
     {
         return {.fastHash = startedFastHash, .percent = transcodePercent.load(), .error = {}};
     }
     std::string Title(const std::string&) override { return "Movie"; }
     void PlaybackStarted(const std::string&, double) override {}
-    void ReportPlaybackProgress(const std::string&, double positionSeconds, int, int) override
+    void ReportPlaybackProgress(const std::string&, const std::string&, double positionSeconds, int, int) override
     {
         lastPosition = positionSeconds;
     }
-    void PlaybackEnded(const std::string& fastHash) override { ended = fastHash == "movie1"; }
+    void PlaybackEnded(const std::string&, const std::string& fastHash) override { ended = fastHash == "movie1"; }
 
     std::string url;
     std::string startedFastHash;
     std::string directProbe;
     bool startedWithEncoding = false;
+    StreamDevice startedDevice;
     TrackRequest startedTracks;
     std::atomic<double> lastPosition{-1.0};
     std::atomic<double> transcodePercent{40.0};
@@ -938,6 +941,8 @@ void LiveRemotePlayback()
     Check(host->startedTracks == TrackRequest{3, std::nullopt}, "only B's chosen track reaches A");
     Check(result.audioTrackId == 3 && result.subtitleTrackId == 2, "A says which tracks play");
     Check(host->startedFastHash == "movie1" && host->startedWithEncoding, "A got B's full target");
+    Check(host->startedDevice.kind == "remote" && host->startedDevice.id == b.State().deviceId,
+        "A files the stream under B");
 
     const auto client = b.remote.Core().FindClient(aId);
     const auto body = client ? FetchWhole(*client, "/stream/abc/seg.m4s", 16 * 1024 * 1024, std::chrono::seconds(60))

@@ -19,7 +19,7 @@ struct SignalError
 [[nodiscard]] std::optional<SignalError> ReadSignalError(const std::string& text);
 
 // Hands the one signaling socket's messages to the host or the client
-// module (see docs/scope/two-way-remote-scope.md). The message kind says
+// module. The message kind says
 // which: only a client offers and only a host answers, and a pairing
 // proof names its sender's side. Everything else goes to both, which
 // ignore what isn't theirs. Nothing here needs the service to change.

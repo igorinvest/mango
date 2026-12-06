@@ -48,8 +48,8 @@ std::vector<std::string> FolderNames(const LibraryEntry& entry, const std::vecto
 
 }  // namespace
 
-EngineRemoteHost::EngineRemoteHost(const Engine& engine, StreamingSession& session, CurrentConversion& conversion)
-    : m_engine(engine), m_session(session), m_conversion(conversion)
+EngineRemoteHost::EngineRemoteHost(const Engine& engine, StreamingSession& session)
+    : m_engine(engine), m_session(session)
 {
 }
 
@@ -85,17 +85,18 @@ std::optional<std::filesystem::path> EngineRemoteHost::CoverFile(const std::stri
     return fileRecord->getMetadataFolder() / *fileRecord->coverFileName;
 }
 
-remote::HostedStream EngineRemoteHost::StartStream(
-    const std::string& fastHash, const TrackRequest& tracks, const StreamTarget& target)
+remote::HostedStream EngineRemoteHost::StartStream(const std::string& fastHash, const TrackRequest& tracks,
+    const StreamTarget& target, const StreamDevice& device)
 {
     remote::HostedStream hosted;
     auto& payload = hosted.initiation;
-    // This computer's own UI shows the conversion it runs for the peer.
-    m_conversion.StartedLocal();
+    // The peer's own stream: this computer's app keeps its own (and shows
+    // only its own conversion).
+    const auto owner = StreamOwner::Remote(device.id);
     PlaybackEndDetector::GetInstance().BeginSession(fastHash);
 
     // The forwarding adapter fetches from this server, as a TV would.
-    const auto serverUrl = m_session.Open();
+    const auto serverUrl = m_session.Open(owner);
     if (!serverUrl)
     {
         payload.error = "noNetwork";
@@ -103,17 +104,18 @@ remote::HostedStream EngineRemoteHost::StartStream(
     }
 
     payload.serverUrl = *serverUrl;
-    EngineStreams::Start(payload, fastHash, tracks, target);
+    EngineStreams::Start(payload, owner, fastHash, tracks, target, device);
     if (!payload.success)
     {
         Log::Error(LogCategory::Stream, "no remote stream started for {}: {}", fastHash, payload.error);
-        m_session.NotePlaybackEnded();
+        m_session.NotePlaybackEnded(owner);
         return hosted;
     }
 
+    const Log::StreamScope scope(payload.streamId);
     Log::Info(LogCategory::Stream, "{} conversion for a remote peer: {}",
         payload.startedNewTranscode ? "started a new" : "reused the running", payload.streamAddress);
-    hosted.subtitleTracks = EngineStreams::ServableSubtitleTracks(fastHash);
+    hosted.subtitleTracks = EngineStreams::ServableSubtitleTracks(owner, fastHash);
     hosted.hasCover = EngineStreams::HasCover(fastHash);
     return hosted;
 }
@@ -130,23 +132,26 @@ std::optional<std::string> EngineRemoteHost::ServerUrl()
 
 bool EngineRemoteHost::WriteDirectProbe(const std::string& streamId, const std::string& value)
 {
-    const auto fileRecord = StreamManager::GetInstance().FindStream(streamId);
-    if (!fileRecord)
+    const auto stream = StreamManager::GetInstance().FindStream(streamId);
+    if (!stream)
     {
         return false;
     }
-    std::ofstream file(fileRecord->getStreamFolder() / "direct-probe.txt", std::ios::binary | std::ios::trunc);
+    std::ofstream file(stream->folder / "direct-probe.txt", std::ios::binary | std::ios::trunc);
     file << value;
     return static_cast<bool>(file.flush());
 }
 
-std::string EngineRemoteHost::CurrentStreamFastHash()
+std::string EngineRemoteHost::CurrentStreamFastHash(const std::string& peerId)
 {
-    const auto current = StreamManager::GetInstance().GetCurrentFileRecord();
-    return current ? current->fastHash : std::string();
+    const auto current = StreamManager::GetInstance().GetStream(StreamOwner::Remote(peerId));
+    return current ? current->record.fastHash : std::string();
 }
 
-TranscodeStatus EngineRemoteHost::CurrentTranscode() { return CurrentConversion::LocalStatus(); }
+TranscodeStatus EngineRemoteHost::CurrentTranscode(const std::string& peerId)
+{
+    return CurrentConversion::LocalStatus(StreamOwner::Remote(peerId));
+}
 
 std::string EngineRemoteHost::Title(const std::string& fastHash)
 {
@@ -159,25 +164,25 @@ void EngineRemoteHost::PlaybackStarted(const std::string& fastHash, double start
     PlaybackHistory::GetInstance().BeginSession(fastHash, startSeconds);
 }
 
-void EngineRemoteHost::ReportPlaybackProgress(
-    const std::string& fastHash, double positionSeconds, int audioTrackId, int subtitleTrackId)
+void EngineRemoteHost::ReportPlaybackProgress(const std::string& peerId, const std::string& fastHash,
+    double positionSeconds, int audioTrackId, int subtitleTrackId)
 {
     PlaybackHistory::GetInstance().Report(fastHash, positionSeconds, audioTrackId, subtitleTrackId);
 
     // Like a TV status poll here: a paused TV fetches nothing, but its
     // stream must stay reachable.
-    if (CurrentStreamFastHash() == fastHash)
+    if (CurrentStreamFastHash(peerId) == fastHash)
     {
-        m_session.NoteStillPlaying();
+        m_session.NoteStillPlaying(StreamOwner::Remote(peerId));
     }
 }
 
-void EngineRemoteHost::PlaybackEnded(const std::string& fastHash)
+void EngineRemoteHost::PlaybackEnded(const std::string& peerId, const std::string& fastHash)
 {
-    if (CurrentStreamFastHash() == fastHash)
+    if (CurrentStreamFastHash(peerId) == fastHash)
     {
         Log::Info(LogCategory::Remote, "the peer's playback of {} ended", fastHash);
-        m_session.NotePlaybackEnded();
+        m_session.NotePlaybackEnded(StreamOwner::Remote(peerId));
     }
 }
 

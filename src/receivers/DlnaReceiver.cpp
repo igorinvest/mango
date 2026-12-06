@@ -47,7 +47,8 @@ std::string ToString(DlnaCommandResult result)
     return "Unreachable";
 }
 
-// The current stream behind url, when this server handed it out.
+// The app's stream behind url, when this server handed it out. Another
+// owner's (the same TV browsing Mango itself) is someone else's playback.
 std::optional<FileRecord> StreamOf(const std::string& url)
 {
     const auto parts = DlnaUrl::Split(url);
@@ -56,7 +57,8 @@ std::optional<FileRecord> StreamOf(const std::string& url)
     {
         return std::nullopt;
     }
-    return StreamManager::GetInstance().FindStream(*streamId);
+    const auto stream = StreamManager::GetInstance().FindStream(*streamId);
+    return stream && stream->owner == StreamOwner::App() ? std::optional(stream->record) : std::nullopt;
 }
 
 // "http://ip:port/cover/<id>" for "http://ip:port/stream/<id>/stream.ts".

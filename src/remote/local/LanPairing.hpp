@@ -10,7 +10,7 @@ namespace mango::remote
 {
 
 // One pairing on the local network, as pure logic: messages in, messages
-// out, no sockets (see docs/scope/local-pairing-scope.md, section 3).
+// out, no sockets.
 //
 //   picker → request (commitment to its nonce and key)
 //   other  → keys    (its key and nonce)

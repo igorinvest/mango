@@ -3,8 +3,7 @@
 #include <string_view>
 
 // Pure checks the HTTP server applies to incoming requests before trusting
-// them. See docs/scope/web-server-security-scope.md for the threats each one
-// answers.
+// them.
 class RequestGuard
 {
 public:

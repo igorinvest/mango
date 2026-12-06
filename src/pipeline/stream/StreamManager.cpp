@@ -1,6 +1,7 @@
 #include "StreamManager.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <format>
 #include <fstream>
 #include <print>
@@ -14,6 +15,7 @@
 #include "target/StreamTargetResolver.hpp"
 #include "subtitles/SubtitleExtractor.hpp"
 #include "StreamDescription.hpp"
+#include "StreamFolders.hpp"
 #include "../StreamId.hpp"
 #include "../MediaInfo.hpp"
 
@@ -41,15 +43,94 @@ std::string SubtitleRenditionLine(const SubtitleTrack& subtitleTrack)
 
 // Must have external linkage (not in the anonymous namespace above) — Glaze's
 // reflection mangles the type name, which requires linkage.
+struct SavedStream
+{
+    std::string owner;
+    StreamDevice device;
+    FileRecord fileRecord;
+    std::string streamId;
+    // Relative to StreamFolders::Root(), so a moved app-data folder still
+    // works.
+    std::string streamFolder;
+    std::optional<TrackList> trackList;
+    std::optional<StreamTarget> target;
+    bool transcodeCompleted = false;
+    // 0 in state files from before: then the launch counts as its use.
+    std::int64_t lastUsedUnixSeconds = 0;
+};
+
 struct StreamManagerState
 {
+    std::vector<SavedStream> streams;
+};
+
+// Reads state files of every version: before several streams, one stream
+// in the current* fields.
+struct StreamManagerStateAnyVersion
+{
+    std::vector<SavedStream> streams;
+
     std::optional<FileRecord> currentFileRecord;
     // Empty in state files written before stream IDs existed.
     std::string currentStreamId;
     std::optional<TrackList> currentTrackList;
     std::optional<StreamTarget> currentTarget;
     bool transcodeCompleted = false;
+    // Empty in state files from before folders per device: then
+    // Root()/<fastHash>.
+    std::string currentStreamFolder;
+    StreamDevice currentDevice;
 };
+
+namespace
+{
+
+std::vector<SavedStream> SavedStreams(StreamManagerStateAnyVersion state)
+{
+    if (state.currentFileRecord)
+    {
+        const auto folder = state.currentStreamFolder.empty() ? state.currentFileRecord->fastHash
+                                                              : state.currentStreamFolder;
+        state.streams.push_back(SavedStream{.owner = StreamOwner::App().key,
+            .device = state.currentDevice,
+            .fileRecord = *state.currentFileRecord,
+            .streamId = state.currentStreamId,
+            .streamFolder = folder,
+            .trackList = state.currentTrackList,
+            .target = state.currentTarget,
+            .transcodeCompleted = state.transcodeCompleted});
+    }
+    return std::move(state.streams);
+}
+
+std::int64_t ToUnixSeconds(std::chrono::system_clock::time_point time)
+{
+    return std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count();
+}
+
+std::chrono::system_clock::time_point LastUsedOf(const SavedStream& saved)
+{
+    return saved.lastUsedUnixSeconds > 0
+               ? std::chrono::system_clock::time_point(std::chrono::seconds(saved.lastUsedUnixSeconds))
+               : std::chrono::system_clock::now();
+}
+
+SavedStream ToSaved(const StreamInfo& info, std::chrono::system_clock::time_point lastUsed)
+{
+    return SavedStream{.owner = info.owner.key,
+        .device = info.device,
+        .fileRecord = info.record,
+        .streamId = info.streamId,
+        .streamFolder = File::ToUtf8(info.folder.lexically_relative(StreamFolders::Root())),
+        .trackList = info.trackList,
+        .target = info.target,
+        .transcodeCompleted = info.completed,
+        .lastUsedUnixSeconds = ToUnixSeconds(lastUsed)};
+}
+
+std::string FastHashOf(const StreamInfo& info) { return info.record.fastHash; }
+
+}  // namespace
 
 StreamManager& StreamManager::GetInstance()
 {
@@ -58,7 +139,50 @@ StreamManager& StreamManager::GetInstance()
     return instance;
 }
 
-StreamManager::StreamManager() { LoadState(); }
+StreamManager::StreamManager()
+{
+    LoadState();
+    CleanUpFolders();
+    m_cleanupThread = std::jthread([this](const std::stop_token& stop) { CleanUpLoop(stop); });
+}
+
+void StreamManager::CleanUpFolders()
+{
+    const std::lock_guard cleaning(m_cleanupMutex);
+    StreamFolders::Cleanup cleanup;
+    {
+        // A start creates its folder and adds its stream under m_mutex, so
+        // the plan never sees a folder whose stream isn't listed yet.
+        const std::lock_guard lock(m_mutex);
+        cleanup = StreamFolders::PlanCleanup(StreamFolders::Root(), FoldersLocked());
+    }
+    StreamFolders::CleanUp(cleanup);
+}
+
+void StreamManager::CleanUpFoldersLater()
+{
+    {
+        const std::lock_guard lock(m_cleanupRequestMutex);
+        m_cleanupWanted = true;
+    }
+    m_cleanupRequested.notify_one();
+}
+
+void StreamManager::CleanUpLoop(const std::stop_token& stop)
+{
+    while (true)
+    {
+        {
+            std::unique_lock lock(m_cleanupRequestMutex);
+            if (!m_cleanupRequested.wait(lock, stop, [this] { return m_cleanupWanted; }))
+            {
+                return;
+            }
+            m_cleanupWanted = false;
+        }
+        CleanUpFolders();
+    }
+}
 
 void StreamManager::LoadState()
 {
@@ -66,168 +190,213 @@ void StreamManager::LoadState()
 
     // Lenient for the same reason as Library::LoadFileCache — the saved
     // FileRecord may predate PlaybackHistory.
-    auto state = Json::ReadJsonFromFileLenient<StreamManagerState>(statePath);
-    if (!state || !state->currentFileRecord)
+    auto state = Json::ReadJsonFromFileLenient<StreamManagerStateAnyVersion>(statePath);
+    if (!state)
     {
         return;
     }
 
-    // A state file from before targets were saved can't be compared with a
-    // new request, so it's never reused: the next Play restarts anyway.
-    if (!state->transcodeCompleted || !state->currentTarget)
+    for (auto& saved : SavedStreams(std::move(*state)))
     {
-        // The previous ffmpeg conversion can't survive a restart. If it hadn't
-        // finished by the time the app quit, the stream folder only has
-        // partial segments that can never be completed — discard rather than
-        // resume into a stream that will never play through.
-        state->currentFileRecord->deleteStreamFolder();
-        return;
+        const auto folder = StreamFolders::Root() / File::FromUtf8(saved.streamFolder);
+
+        // A state file from before targets were saved can't be compared with
+        // a new request, so it's never reused: the next Play restarts anyway.
+        // An unfinished conversion can't survive a restart: its partial
+        // segments can never be completed, so they're discarded, like a
+        // stream unused for a week - by the clean-up right after, as for any
+        // stopped stream.
+        const auto lastUsed = LastUsedOf(saved);
+        if (!saved.transcodeCompleted || !saved.target || lastUsed < std::chrono::system_clock::now() - kUnusedFor)
+        {
+            continue;
+        }
+
+        Restore(StreamInfo{.owner = StreamOwner{saved.owner},
+            .device = saved.device,
+            .record = saved.fileRecord,
+            // Kept, so a TV still playing it from before the relaunch keeps
+            // loading segments under the same URL.
+            .streamId = saved.streamId.empty() ? StreamId::Generate() : saved.streamId,
+            .folder = folder,
+            .trackList = saved.trackList.value_or(TrackList{}),
+            .target = saved.target,
+            .completed = true},
+            lastUsed);
     }
-
-    // The transcode fully finished before the app quit: the segments on disk
-    // are complete and still playable without relaunching ffmpeg.
-    m_currentFileRecord = state->currentFileRecord;
-    // Kept, so a TV still playing it from before the relaunch keeps loading
-    // segments under the same URL.
-    m_currentStreamId = state->currentStreamId.empty() ? StreamId::Generate() : state->currentStreamId;
-    m_currentTrackList = state->currentTrackList;
-    m_currentTarget = state->currentTarget;
-
-    // The profile's playlist isn't serialized (see glz::meta<StreamProfile>).
-    m_currentTarget->profile.playlist = m_currentTarget->playlist;
-    m_transcodeCompleted = true;
-
-    // Kept appending to the log it had before the relaunch.
-    Log::OpenStreamLog(m_currentFileRecord->getStreamFolder(),
-        StreamDescription::Stream(*m_currentFileRecord, m_currentTrackList.value_or(TrackList{}), *m_currentTarget) +
-            " (restored after relaunch)");
-    Log::Info(LogCategory::Stream, "restored finished stream {} after relaunch", m_currentFileRecord->fastHash);
 }
 
-void StreamManager::SaveState()
+void StreamManager::Restore(StreamInfo info, std::chrono::system_clock::time_point lastUsed)
+{
+    // The profile's playlist isn't serialized (see glz::meta<StreamProfile>).
+    info.target->profile.playlist = info.target->playlist;
+
+    // Kept appending to the log it had before the relaunch.
+    Log::OpenStreamLog(info.streamId, info.folder,
+        StreamDescription::Stream(info.record, info.trackList, *info.target) + " (restored after relaunch)");
+    const Log::StreamScope scope(info.streamId);
+    Log::Info(LogCategory::Stream, "restored finished stream {} after relaunch", info.record.fastHash);
+
+    const auto key = info.owner.key;
+    m_streams.insert_or_assign(key, Stream{.info = std::move(info), .lastUsed = lastUsed});
+}
+
+void StreamManager::SaveStateLocked()
 {
     auto applicationFolder = File::getApplicationDataPath();
     std::filesystem::create_directories(applicationFolder);
 
-    StreamManagerState state{
-        m_currentFileRecord, m_currentStreamId, m_currentTrackList, m_currentTarget, m_transcodeCompleted};
+    StreamManagerState state;
+    for (const auto& [key, stream] : m_streams)
+    {
+        state.streams.push_back(ToSaved(stream.info, stream.lastUsed));
+    }
     Json::SaveJsonToFile(applicationFolder / streamStateFileName, state);
 }
 
-std::optional<FileRecord> StreamManager::GetCurrentFileRecord()
+std::vector<std::filesystem::path> StreamManager::FoldersLocked() const
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_currentFileRecord;
-}
-std::optional<std::string> StreamManager::GetCurrentStreamId()
-{
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_currentFileRecord ? std::optional(m_currentStreamId) : std::nullopt;
+    std::vector<std::filesystem::path> folders;
+    for (const auto& [key, stream] : m_streams)
+    {
+        folders.push_back(stream.info.folder);
+    }
+    return folders;
 }
 
-std::optional<FileRecord> StreamManager::FindStream(const std::string& streamId)
+StreamManager::Stream* StreamManager::FindLocked(const StreamOwner& owner)
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    if (!m_currentFileRecord || streamId.empty() || streamId != m_currentStreamId)
+    const auto found = m_streams.find(owner.key);
+    return found != m_streams.end() ? &found->second : nullptr;
+}
+
+StreamManager::Stream* StreamManager::FindByIdLocked(const std::string& streamId)
+{
+    if (streamId.empty())
+    {
+        return nullptr;
+    }
+    const auto found =
+        std::ranges::find_if(m_streams, [&](const auto& item) { return item.second.info.streamId == streamId; });
+    return found != m_streams.end() ? &found->second : nullptr;
+}
+
+std::optional<StreamInfo> StreamManager::GetStream(const StreamOwner& owner)
+{
+    std::lock_guard lock(m_mutex);
+    const auto* stream = FindLocked(owner);
+    return stream ? std::optional(stream->info) : std::nullopt;
+}
+
+std::optional<FoundStream> StreamManager::FindStream(const std::string& streamId)
+{
+    std::lock_guard lock(m_mutex);
+    auto* stream = FindByIdLocked(streamId);
+    if (!stream)
     {
         return std::nullopt;
     }
-    return m_currentFileRecord;
+    stream->lastUsed = std::chrono::system_clock::now();
+    return stream->info;
 }
 
-std::optional<TrackList> StreamManager::GetCurrentTrackList()
+bool StreamManager::HasStreamFailed(const std::string& streamId)
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_currentTrackList;
-}
-std::optional<StreamTarget> StreamManager::GetCurrentTarget()
-{
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_currentTarget;
+    std::lock_guard lock(m_mutex);
+    const auto* stream = FindByIdLocked(streamId);
+    return stream && stream->info.failed;
 }
 
-std::optional<double> StreamManager::GetTranscodeProgressPercent()
+void StreamManager::NoteDevice(const StreamOwner& owner, const StreamDevice& device)
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
+    std::lock_guard lock(m_mutex);
+    auto* stream = FindLocked(owner);
+    if (!stream)
+    {
+        return;
+    }
+    stream->lastUsed = std::chrono::system_clock::now();
+    if (device == stream->info.device)
+    {
+        return;
+    }
+    const Log::StreamScope scope(stream->info.streamId);
+    Log::Info(LogCategory::Stream, "now playing on {}", StreamFolders::DeviceFolderName(device));
+    stream->info.device = device;
+    SaveStateLocked();
+}
+
+std::optional<double> StreamManager::GetTranscodeProgressPercent(const StreamOwner& owner)
+{
+    std::lock_guard lock(m_mutex);
+    auto* stream = FindLocked(owner);
 
     // A dead conversion reports as "nothing streaming", so the native apps
     // drop its stuck progress instead of showing it forever.
-    if (!m_currentFileRecord || m_transcodeFailed)
+    if (!stream || stream->info.failed)
     {
         return std::nullopt;
     }
 
     // 100 regardless of the last progress report, which can lag the source
     // duration slightly.
-    if (m_transcodeCompleted)
+    if (stream->info.completed)
     {
         return 100.0;
     }
 
-    const auto durationSec = m_currentFileRecord->mediaInfo.durationSec;
-    const auto progressSeconds =
-        m_currentConversion ? m_currentConversion->ProgressSeconds() : std::nullopt;
+    const auto durationSec = stream->info.record.mediaInfo.durationSec;
+    const auto progressSeconds = stream->conversion ? stream->conversion->ProgressSeconds() : std::nullopt;
     if (durationSec <= 0 || !progressSeconds)
     {
         return 0.0;
     }
 
     const double percent = std::clamp((*progressSeconds / static_cast<double>(durationSec)) * 100.0, 0.0, 100.0);
-    LogProgressLocked(percent);
+    LogProgress(*stream, percent);
     return percent;
 }
 
-void StreamManager::LogProgressLocked(double percent)
+void StreamManager::LogProgress(Stream& stream, double percent)
 {
     // Progress is only known when someone asks (the apps poll it), so the
     // 10% steps are logged from here.
     const int decile = static_cast<int>(percent / 10.0);
-    if (decile <= m_loggedProgressDecile)
+    if (decile <= stream.loggedProgressDecile)
     {
         return;
     }
 
-    m_loggedProgressDecile = decile;
-    Log::Debug(LogCategory::Transcode, "progress {:.0f}% of {}", percent,
-        m_currentFileRecord ? m_currentFileRecord->fastHash : std::string("?"));
+    stream.loggedProgressDecile = decile;
+    const Log::StreamScope scope(stream.info.streamId);
+    Log::Debug(LogCategory::Transcode, "progress {:.0f}% of {}", percent, FastHashOf(stream.info));
 }
 
-bool StreamManager::IsCurrentTranscodeCompleted()
-{
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_currentFileRecord && !m_transcodeFailed && m_transcodeCompleted;
-}
-
-std::optional<ConversionError> StreamManager::GetCurrentConversionError()
-{
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_conversionError;
-}
-
-std::expected<FileRecord, ConversionError> StreamManager::StartStream(
-    const FileRecord& fileRecord, const TrackList& trackList, const StreamTarget& target)
+std::expected<std::string, ConversionError> StreamManager::StartStream(const StreamOwner& owner,
+    const FileRecord& fileRecord, const TrackList& trackList, const StreamTarget& target,
+    const StreamDevice& device)
 {
     std::lock_guard lock(m_mutex);
 
-    // Checked against the live conversion, not m_currentFileRecord: after a
-    // restart the file record can be restored from disk while no conversion
-    // is actually running, and that must not block starting a new stream.
-    if (m_currentConversion)
+    if (FindLocked(owner))
     {
-        Log::Error(LogCategory::Stream, "StartStream refused for {}: a conversion is still running",
-            fileRecord.fastHash);
+        Log::Error(LogCategory::Stream, "StartStream refused for {}: {} still has a stream", fileRecord.fastHash,
+            owner.key);
         return std::unexpected(ConversionError::Unknown);
     }
 
-    const auto streamFolder = fileRecord.getStreamFolder();
-    if (!File::CreateDirectoryPath(streamFolder))
+    const auto streamId = StreamId::Generate();
+    const auto streamFolder = StreamFolders::For(streamId, device);
+    if (!File::CreateDirectoryPath(streamFolder).has_value())
     {
         Log::Error(LogCategory::Stream, "StartStream: can't create {}", File::ToUtf8(streamFolder));
         return std::unexpected(ConversionError::OutputFailed);
     }
 
     // The folder exists from here on, so this stream's lines go into it.
-    Log::OpenStreamLog(streamFolder, StreamDescription::Stream(fileRecord, trackList, target));
+    Log::OpenStreamLog(streamId, streamFolder, StreamDescription::Stream(fileRecord, trackList, target));
+    const Log::StreamScope scope(streamId);
+    Log::Info(LogCategory::Stream, "for {} on {}", owner.key, StreamFolders::DeviceFolderName(device));
 
     const auto muxedTrackList = MuxedTracks(trackList, target.profile);
 
@@ -237,26 +406,27 @@ std::expected<FileRecord, ConversionError> StreamManager::StartStream(
         !WriteHlsMasterPlaylist(streamFolder, target.profile, muxedTrackList.subtitleTrack))
     {
         Log::Error(LogCategory::Stream, "StartStream: failed to write the HLS master playlist");
+        Log::CloseStreamLog(streamId);
         return std::unexpected(ConversionError::OutputFailed);
     }
 
-    if (auto started = StartConversionLocked(fileRecord, muxedTrackList, target); !started)
+    auto conversion = StartConversionLocked(streamId, fileRecord, muxedTrackList, target, streamFolder);
+    if (!conversion)
     {
-        return std::unexpected(started.error());
+        Log::CloseStreamLog(streamId);
+        return std::unexpected(conversion.error());
     }
 
-    m_currentFileRecord = fileRecord;
-    m_currentStreamId = StreamId::Generate();
-    m_currentTrackList = trackList;
-    m_currentTarget = target;
-    m_transcodeCompleted = false;
-    m_transcodeFailed = false;
-    m_conversionError.reset();
-    m_loggedProgressDecile = -1;
-
-    SaveState();
-
-    return *m_currentFileRecord;
+    m_streams.insert_or_assign(owner.key, Stream{.info = StreamInfo{.owner = owner,
+                                                     .device = device,
+                                                     .record = fileRecord,
+                                                     .streamId = streamId,
+                                                     .folder = streamFolder,
+                                                     .trackList = trackList,
+                                                     .target = target},
+                                              .conversion = std::move(*conversion)});
+    SaveStateLocked();
+    return streamId;
 }
 
 TrackList StreamManager::MuxedTracks(const TrackList& trackList, const StreamProfile& profile)
@@ -273,8 +443,9 @@ TrackList StreamManager::MuxedTracks(const TrackList& trackList, const StreamPro
     return muxed;
 }
 
-std::expected<void, ConversionError> StreamManager::StartConversionLocked(
-    const FileRecord& fileRecord, const TrackList& muxedTrackList, const StreamTarget& target)
+std::expected<std::unique_ptr<Conversion>, ConversionError> StreamManager::StartConversionLocked(
+    const std::string& streamId, const FileRecord& fileRecord, const TrackList& muxedTrackList,
+    const StreamTarget& target, const std::filesystem::path& streamFolder)
 {
     const auto targetSpecs = StreamTargetResolver::Resolve(muxedTrackList.videoTrack,
         muxedTrackList.audioTrack, muxedTrackList.subtitleTrack, target);
@@ -283,10 +454,10 @@ std::expected<void, ConversionError> StreamManager::StartConversionLocked(
         .tracks = muxedTrackList,
         .targets = targetSpecs,
         .profile = target.profile,
-        .outputFolder = fileRecord.getStreamFolder()};
+        .outputFolder = streamFolder};
 
     auto conversion = MediaBackends::Get().StartConversion(
-        request, [this](ConversionResult result) { OnConversionExit(result); });
+        request, [this, streamId](ConversionResult result) { OnConversionExit(streamId, result); });
     if (!conversion)
     {
         Log::Error(LogCategory::Transcode, "conversion not started: {}",
@@ -296,86 +467,163 @@ std::expected<void, ConversionError> StreamManager::StartConversionLocked(
 
     Log::Info(LogCategory::Transcode, "started {}: {} ({})", fileRecord.fastHash,
         StreamDescription::Specs(targetSpecs), StreamDescription::Target(target));
-
-    m_currentConversion = std::move(*conversion);
-    return {};
+    return std::move(*conversion);
 }
 
-void StreamManager::StopCurrentStream()
-{
-    // Still writing sidecars into the folder about to be deleted below.
-    SubtitleExtractor::Cancel();
-
-    if (m_currentConversion)
-    {
-        m_currentConversion->Stop();
-        m_currentConversion.reset();
-    }
-
-    // Locked only from here: stopping the conversion above waits for its
-    // exit callback, which takes m_mutex. Server threads read the stream ID
-    // on every request (see FindStream).
-    std::lock_guard lock(m_mutex);
-
-    if (m_currentFileRecord)
-    {
-        Log::Info(LogCategory::Stream, "stopped {}, deleting its stream folder", m_currentFileRecord->fastHash);
-
-        // Closed first: the folder can't be deleted while the file is open
-        // (Windows), and the log goes with it.
-        Log::CloseStreamLog();
-        m_currentFileRecord->deleteStreamFolder();
-    }
-
-    m_currentFileRecord.reset();
-    m_currentStreamId.clear();
-    m_currentTrackList.reset();
-    m_currentTarget.reset();
-    m_transcodeCompleted = false;
-    m_transcodeFailed = false;
-    m_conversionError.reset();
-
-    SaveState();
-}
-
-bool StreamManager::HasCurrentTranscodeFailed()
-{
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_transcodeFailed;
-}
-
-void StreamManager::OnConversionExit(ConversionResult result)
+std::optional<StreamInfo> StreamManager::DetachConversion(
+    const StreamOwner& owner, std::unique_ptr<Conversion>& conversion)
 {
     std::lock_guard lock(m_mutex);
-    m_transcodeCompleted = result.has_value();
-
-    // Also set when StopCurrentStream stops it on purpose — harmless, as
-    // StopCurrentStream clears it again right after.
-    m_transcodeFailed = !result.has_value();
-    m_conversionError = result ? std::nullopt : std::optional(result.error());
-    LogConversionExitLocked(result);
-
-    SaveState();
+    auto* stream = FindLocked(owner);
+    if (!stream)
+    {
+        return std::nullopt;
+    }
+    conversion = std::move(stream->conversion);
+    return stream->info;
 }
 
-void StreamManager::LogConversionExitLocked(const ConversionResult& result) const
+void StreamManager::StopStream(const StreamOwner& owner)
 {
-    const auto fastHash = m_currentFileRecord ? m_currentFileRecord->fastHash : std::string("?");
+    std::unique_ptr<Conversion> conversion;
+    const auto info = DetachConversion(owner, conversion);
+    if (!info)
+    {
+        return;
+    }
 
+    // Still writing sidecars into the folder about to be cleaned below.
+    SubtitleExtractor::Cancel(info->folder);
+
+    // Without m_mutex: stopping waits for the exit callback, which takes it.
+    if (conversion)
+    {
+        const Log::StreamScope scope(info->streamId);
+        conversion->Stop();
+        conversion.reset();
+    }
+
+    RemoveStream(owner, info->streamId);
+}
+
+void StreamManager::RemoveStream(const StreamOwner& owner, const std::string& streamId)
+{
+    // Server threads read the streams on every request (see FindStream).
+    std::lock_guard lock(m_mutex);
+    auto* stream = FindLocked(owner);
+    if (!stream || stream->info.streamId != streamId)
+    {
+        return;
+    }
+
+    {
+        const Log::StreamScope scope(streamId);
+        Log::Info(LogCategory::Stream, "stopped {}", FastHashOf(stream->info));
+    }
+
+    // Closed now: the clean-up can't delete the folder while a file in it is
+    // open (Windows).
+    Log::CloseStreamLog(streamId);
+    m_streams.erase(owner.key);
+    SaveStateLocked();
+}
+
+void StreamManager::StopUnusedStreams() { StopStreamsUnusedSince(std::chrono::system_clock::now() - kUnusedFor); }
+
+void StreamManager::StopStreamsUnusedSince(std::chrono::system_clock::time_point cutoff)
+{
+    std::vector<StreamOwner> unused;
+    {
+        std::lock_guard lock(m_mutex);
+        for (const auto& [key, stream] : m_streams)
+        {
+            if (stream.lastUsed < cutoff)
+            {
+                unused.push_back(stream.info.owner);
+            }
+        }
+    }
+
+    for (const auto& owner : unused)
+    {
+        Log::Info(LogCategory::Stream, "{}'s stream unused for a week: stopping it", owner.key);
+        StopStream(owner);
+    }
+}
+
+void StreamManager::StopAllStreams()
+{
+    std::vector<StreamOwner> owners;
+    {
+        std::lock_guard lock(m_mutex);
+        for (const auto& [key, stream] : m_streams)
+        {
+            owners.push_back(stream.info.owner);
+        }
+    }
+    for (const auto& owner : owners)
+    {
+        StopStream(owner);
+    }
+}
+
+void StreamManager::StopOtherStreams(const StreamOwner& owner)
+{
+    std::vector<StreamOwner> others;
+    {
+        std::lock_guard lock(m_mutex);
+        for (const auto& [key, stream] : m_streams)
+        {
+            if (stream.info.owner != owner)
+            {
+                others.push_back(stream.info.owner);
+            }
+        }
+    }
+    for (const auto& other : others)
+    {
+        Log::Info(LogCategory::Stream, "one video at a time: stopping {}'s stream", other.key);
+        StopStream(other);
+    }
+}
+
+void StreamManager::OnConversionExit(const std::string& streamId, ConversionResult result)
+{
+    std::lock_guard lock(m_mutex);
+    auto* stream = FindByIdLocked(streamId);
+    if (!stream)
+    {
+        return;
+    }
+
+    auto& info = stream->info;
+    info.completed = result.has_value();
+    // Also set when StopStream stops it on purpose — harmless, as the
+    // stream is removed right after.
+    info.failed = !result.has_value();
+    info.error = result ? std::nullopt : std::optional(result.error());
+
+    const Log::StreamScope scope(streamId);
+    LogConversionExit(info, result);
+    SaveStateLocked();
+}
+
+void StreamManager::LogConversionExit(const StreamInfo& info, const ConversionResult& result)
+{
     if (result)
     {
-        Log::Info(LogCategory::Transcode, "finished {} (duration {} s)", fastHash,
-            m_currentFileRecord ? m_currentFileRecord->mediaInfo.durationSec : 0);
+        Log::Info(LogCategory::Transcode, "finished {} (duration {} s)", FastHashOf(info),
+            info.record.mediaInfo.durationSec);
         return;
     }
 
     if (result.error() == ConversionError::Cancelled)
     {
-        Log::Info(LogCategory::Transcode, "cancelled {}", fastHash);
+        Log::Info(LogCategory::Transcode, "cancelled {}", FastHashOf(info));
         return;
     }
 
-    Log::Error(LogCategory::Transcode, "failed {}: {} - see ffmpeg.log next to this log", fastHash,
+    Log::Error(LogCategory::Transcode, "failed {}: {} - see ffmpeg.log next to this log", FastHashOf(info),
         ConversionErrors::ToString(result.error()));
 }
 

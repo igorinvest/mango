@@ -8,8 +8,7 @@
 namespace mango
 {
 
-// One of a client's devices this device's library can be pushed to (see
-// docs/scope/peer-push-scope.md): id "local" (its own player) or
+// One of a client's devices this device's library can be pushed to: id "local" (its own player) or
 // "chromecast:<id>"; kind "local" or "chromecast"; tv: it's the Mango TV
 // app.
 struct RemoteReceiverTarget
@@ -67,8 +66,9 @@ struct RemotePairingState
 
 // A Mango seen on this network (RemoteState's nearby), while remote
 // streaming is on. name is "" unless it announces one: only while "Nearby
-// devices" is open on some device. kind: "mac", "pc", "linux" or "tv";
-// role: "source,client" for a desktop, "tv" for the TV app. paired: ""
+// devices" is open on some device. kind: "mac", "pc", "linux", "phone" or
+// "tv"; a phone or a TV only plays, so it pairs one way. role:
+// "source,client" for a desktop, "tv" for the TV app. paired: ""
 // (not yet), "client" (it plays this device's library), "source" (this
 // device plays its library) or "both". pairingOpen: its Nearby devices is
 // open, so it takes a pairing request.
@@ -82,8 +82,7 @@ struct RemoteNearbyDevice
     bool pairingOpen = false;
 };
 
-// A pairing on the network (see docs/scope/local-pairing-scope.md,
-// section 3). stage: "idle", "waiting" (the keys are being exchanged),
+// A pairing on the network. stage: "idle", "waiting" (the keys are being exchanged),
 // "comparing" (show code with Pair and Cancel), "waitingForOther" (this
 // side pressed Pair), "paired" or "failed" (error: "cancelled",
 // "peerCancelled", "badCommitment", "badKey", "unexpected", "timeout",
@@ -100,8 +99,7 @@ struct RemoteLanPairingState
     std::string error;
 };
 
-// The latest message for the user (see "Notices" in
-// docs/scope/hybrid_streaming_architecture.md). noticeId increases with each, so
+// The latest message for the user. noticeId increases with each, so
 // an app shows each one once. Codes: "paired" (peer), "pairingFailed"
 // (reason; on the network also "lanCancelled": the codes didn't match or
 // pairing was cancelled, and "lanUnreachable"), "settingsNotApplied" (peer,

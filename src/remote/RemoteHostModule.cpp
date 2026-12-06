@@ -324,6 +324,7 @@ RemoteSource::Callbacks RemoteHostModule::SourceCallbacks()
         },
         .onNotice = [this](const std::string& code, const std::string& peerId,
                         const std::string& file) { Notice(code, peerId, "", file); },
+        .nameOf = [this](const std::string& peerId) { return NameOf(peerId); },
     };
 }
 

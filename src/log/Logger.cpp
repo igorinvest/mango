@@ -81,7 +81,7 @@ bool Logger::IsEnabled(LogLevel level) const
     return level != LogLevel::Debug || m_options.debugEnabled;
 }
 
-void Logger::Write(LogLevel level, std::string_view category, std::string_view message)
+void Logger::Write(LogLevel level, std::string_view category, std::string_view message, std::string_view key)
 {
     if (!IsEnabled(level))
     {
@@ -101,13 +101,14 @@ void Logger::Write(LogLevel level, std::string_view category, std::string_view m
 
     Entry entry;
     entry.level = level;
+    entry.key = key;
     entry.text = std::move(line);
     m_queue.push_back(std::move(entry));
     ++m_queuedLines;
     m_wake.notify_one();
 }
 
-void Logger::Open(const std::filesystem::path& path, std::vector<std::string> headerLines)
+void Logger::Open(const std::string& key, const std::filesystem::path& path, std::vector<std::string> headerLines)
 {
     std::lock_guard lock(m_mutex);
 
@@ -119,16 +120,18 @@ void Logger::Open(const std::filesystem::path& path, std::vector<std::string> he
 
     Entry entry;
     entry.kind = EntryKind::Open;
+    entry.key = key;
     entry.path = path;
     entry.lines = std::move(headerLines);
     m_queue.push_back(std::move(entry));
     m_wake.notify_one();
 }
 
-void Logger::Close()
+void Logger::Close(const std::string& key)
 {
     Entry entry;
     entry.kind = EntryKind::Close;
+    entry.key = key;
     Enqueue(std::move(entry));
     Flush();
 }
@@ -229,14 +232,14 @@ void Logger::WriterLoop()
         m_idle.notify_all();
     }
 
-    CloseFile();
+    m_files.clear();
 }
 
 void Logger::WriteBatch(std::vector<Entry>& batch, std::size_t dropped)
 {
     if (dropped > 0)
     {
-        WriteLine(FormatNow(LogLevel::Warning, std::format("{} lines dropped", dropped)));
+        WriteLine(FormatNow(LogLevel::Warning, std::format("{} lines dropped", dropped)), {});
     }
 
     for (auto& entry : batch)
@@ -246,9 +249,9 @@ void Logger::WriteBatch(std::vector<Entry>& batch, std::size_t dropped)
 
     // Flushed per batch rather than per line: the log is read while the
     // app runs, and batches grow by themselves under load.
-    if (m_file.is_open())
+    for (auto& [key, file] : m_files)
     {
-        m_file.flush();
+        file.stream.flush();
     }
 }
 
@@ -256,65 +259,75 @@ void Logger::Process(Entry& entry)
 {
     switch (entry.kind)
     {
-        case EntryKind::Line: WriteLine(entry.text); break;
+        case EntryKind::Line: WriteLine(entry.text, entry.key); break;
         case EntryKind::Open: OpenFile(entry); break;
-        case EntryKind::Close: CloseFile(); break;
+        case EntryKind::Close: CloseFile(entry.key); break;
     }
 }
 
 void Logger::OpenFile(const Entry& entry)
 {
-    CloseFile();
+    CloseFile(entry.key);
 
+    OpenFileState file;
     std::error_code error;
     const auto existingSize = std::filesystem::file_size(entry.path, error);
-    m_fileBytes = error ? 0 : static_cast<std::size_t>(existingSize);
-    m_truncated = false;
+    file.bytes = error ? 0 : static_cast<std::size_t>(existingSize);
 
-    m_file.open(entry.path, std::ios::binary | std::ios::app);
-    if (!m_file.is_open() && m_options.mirrorToStderr)
+    file.stream.open(entry.path, std::ios::binary | std::ios::app);
+    if (!file.stream.is_open())
     {
-        std::cerr << "[Log] can't open " << entry.path.string() << '\n';
+        if (m_options.mirrorToStderr)
+        {
+            std::cerr << "[Log] can't open " << entry.path.string() << '\n';
+        }
+        return;
     }
 
     for (const auto& line : entry.lines)
     {
-        WriteToFile(line);
+        WriteToFile(file, line);
     }
+    m_files.insert_or_assign(entry.key, std::move(file));
 }
 
-void Logger::CloseFile()
-{
-    if (m_file.is_open())
-    {
-        m_file.close();
-    }
-    m_file.clear();
-}
+void Logger::CloseFile(const std::string& key) { m_files.erase(key); }
 
-void Logger::WriteLine(std::string_view line)
+void Logger::WriteLine(std::string_view line, const std::string& key)
 {
     if (m_options.mirrorToStderr)
     {
         std::cerr << line << '\n';
     }
-    WriteToFile(line);
+
+    if (const auto found = m_files.find(key); !key.empty() && found != m_files.end())
+    {
+        WriteToFile(found->second, line);
+        return;
+    }
+
+    // No stream, or one without an open log (stopped, or an unknown ID in
+    // a request): every log.
+    for (auto& [fileKey, file] : m_files)
+    {
+        WriteToFile(file, line);
+    }
 }
 
-void Logger::WriteToFile(std::string_view line)
+void Logger::WriteToFile(OpenFileState& file, std::string_view line)
 {
-    if (!m_file.is_open() || m_truncated)
+    if (file.truncated)
     {
         return;
     }
 
-    if (m_fileBytes + line.size() + 1 > m_options.maxFileBytes)
+    if (file.bytes + line.size() + 1 > m_options.maxFileBytes)
     {
-        m_file << FormatNow(LogLevel::Warning, "log truncated") << '\n';
-        m_truncated = true;
+        file.stream << FormatNow(LogLevel::Warning, "log truncated") << '\n';
+        file.truncated = true;
         return;
     }
 
-    m_file << line << '\n';
-    m_fileBytes += line.size() + 1;
+    file.stream << line << '\n';
+    file.bytes += line.size() + 1;
 }

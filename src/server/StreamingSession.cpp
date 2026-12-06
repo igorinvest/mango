@@ -7,9 +7,14 @@
 namespace
 {
 
-// StreamActivity's "how long ago" as a point in time.
-std::optional<SessionPolicy::TimePoint> LastRequest(SessionPolicy::TimePoint now)
+// When ownerKey's stream was last fetched; any stream's for the empty key
+// (the port left open by a released hold).
+std::optional<SessionPolicy::TimePoint> LastRequest(const std::string& ownerKey, SessionPolicy::TimePoint now)
 {
+    if (!ownerKey.empty())
+    {
+        return StreamActivity::LastRequest(StreamOwner{ownerKey});
+    }
     const auto sinceLast = StreamActivity::TimeSinceLastRequest();
     return sinceLast ? std::optional(now - *sinceLast) : std::nullopt;
 }
@@ -64,9 +69,17 @@ void StreamingSession::ApplyListenModeLocked()
         ListenLocked();
         return;
     }
-    if (m_open)
+    if (!m_open)
     {
-        m_policy.OnPlaybackEnded(SessionPolicy::Clock::now());
+        return;
+    }
+    // Closes like after every owner's playback ended - a stream still
+    // fetched keeps it open.
+    const auto now = SessionPolicy::Clock::now();
+    m_policies[""].OnStreamStarted(now);
+    for (auto& [key, policy] : m_policies)
+    {
+        policy.OnPlaybackEnded(now);
     }
 }
 
@@ -96,7 +109,7 @@ void StreamingSession::Disable()
     m_server.Close();
 }
 
-std::optional<std::string> StreamingSession::Open()
+std::optional<std::string> StreamingSession::Open(const StreamOwner& owner)
 {
     std::lock_guard lock(m_mutex);
     if (!m_enabled)
@@ -105,23 +118,28 @@ std::optional<std::string> StreamingSession::Open()
     }
 
     auto baseUrl = ListenLocked();
-    m_policy.OnStreamStarted(SessionPolicy::Clock::now());
+    m_policies[owner.key].OnStreamStarted(SessionPolicy::Clock::now());
     return baseUrl;
 }
 
-void StreamingSession::NotePlaybackEnded()
+void StreamingSession::NotePlaybackEnded(const StreamOwner& owner)
 {
     std::lock_guard lock(m_mutex);
-    if (m_open)
+    if (const auto found = m_policies.find(owner.key); m_open && found != m_policies.end())
     {
-        m_policy.OnPlaybackEnded(SessionPolicy::Clock::now());
+        found->second.OnPlaybackEnded(SessionPolicy::Clock::now());
     }
 }
 
-void StreamingSession::NoteStillPlaying()
+void StreamingSession::NoteStillPlaying(const StreamOwner& owner)
 {
+    // Only an owner whose playback still holds the port: a status poll
+    // after its session ended doesn't reopen it.
     std::lock_guard lock(m_mutex);
-    m_policy.OnStillPlaying(SessionPolicy::Clock::now());
+    if (const auto found = m_policies.find(owner.key); found != m_policies.end())
+    {
+        found->second.OnStillPlaying(SessionPolicy::Clock::now());
+    }
 }
 
 mango::ServerStatus StreamingSession::GetStatus() const
@@ -158,8 +176,15 @@ void StreamingSession::CloseIfDue()
         return;
     }
 
+    if (!m_open)
+    {
+        return;
+    }
+
+    // Each owner's playback ends on its own; the port closes once all have.
     const auto now = SessionPolicy::Clock::now();
-    if (!m_open || !m_policy.ShouldClose(now, LastRequest(now)))
+    std::erase_if(m_policies, [&](auto& item) { return item.second.ShouldClose(now, LastRequest(item.first, now)); });
+    if (!m_policies.empty())
     {
         return;
     }

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Fails when an ffmpeg Mango bundles was built with GPL or non-free parts
-# (docs/scope/platform-support-scope.md, decision 1: the bundle stays LGPL).
+# (the bundle stays LGPL).
 #   packaging/check-ffmpeg-license.sh build-linux-x64-release/ffmpeg
 set -eu
 

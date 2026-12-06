@@ -20,7 +20,7 @@ struct PairedPeer
     std::string name;
     std::int64_t pairedAtUnixSeconds = 0;
     // Sources only: this source may play videos on this device's TVs and
-    // player (see docs/scope/peer-push-scope.md, section 4). Off by
+    // player. Off by
     // default on a desktop.
     bool allowPush = false;
 };

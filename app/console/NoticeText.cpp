@@ -76,8 +76,7 @@ std::string PairingFailureText(const std::string& reason)
     return reason + ".";
 }
 
-// The texts from "Notices" in docs/scope/hybrid_streaming_architecture.md;
-// empty for a code that isn't remote.
+// The texts for remote streaming's notice codes; empty for a code that isn't remote.
 std::string RemoteText(const mango::SessionNotice& notice)
 {
     namespace Code = mango::NoticeCode;

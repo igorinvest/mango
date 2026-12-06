@@ -5,6 +5,7 @@
 #include <format>
 
 #include "SsdpSocket.hpp"
+#include "platform/Platform.hpp"
 
 namespace mango
 {
@@ -100,13 +101,15 @@ std::string SsdpMessage::Search(std::string_view searchTarget, int mxSeconds)
 
 std::string SsdpMessage::ServerHeader()
 {
-#if defined(_WIN32)
-    constexpr std::string_view os = "Windows/10";
-#elif defined(__APPLE__)
-    constexpr std::string_view os = "macOS/15";
-#else
-    constexpr std::string_view os = "Linux/6";
-#endif
+    std::string_view os = "Linux/6";
+    switch (ThisPlatform())
+    {
+        case Platform::Windows: os = "Windows/10"; break;
+        case Platform::Mac:
+        case Platform::Iphone:
+        case Platform::AppleTv: os = "macOS/15"; break;
+        case Platform::Linux: break;
+    }
     return std::format("{} UPnP/1.0 Mango/1.0", os);
 }
 

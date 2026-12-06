@@ -41,7 +41,7 @@ void StreamStarter::Initiate(const StreamRequest& request)
         [this, request]
         {
             const auto result = m_backend.InitiateStream(
-                request.entry.fastHash, request.tracks, request.playlist, request.deviceKey);
+                request.entry.fastHash, request.tracks, request.playlist, request.deviceKey, request.device);
 
             std::string switchResult;
             if (request.inPlaceDevice && result.success)

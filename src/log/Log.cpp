@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #include "../configuration/Settings.hpp"
@@ -40,6 +41,8 @@ Logger& GlobalLogger()
     return *logger;
 }
 
+thread_local std::string currentStream;
+
 std::mutex appVersionMutex;
 std::string appVersion = "unknown";
 
@@ -64,16 +67,23 @@ bool IsEnabled(LogLevel level) { return GlobalLogger().IsEnabled(level); }
 
 void Write(LogLevel level, std::string_view category, std::string_view message)
 {
-    GlobalLogger().Write(level, category, message);
+    GlobalLogger().Write(level, category, message, currentStream);
 }
 
-void OpenStreamLog(const std::filesystem::path& streamFolder, std::string_view streamDescription)
+void OpenStreamLog(
+    const std::string& streamId, const std::filesystem::path& streamFolder, std::string_view streamDescription)
 {
     std::vector<std::string> header{HeaderLine(), std::format("Stream: {}", streamDescription)};
-    GlobalLogger().Open(streamFolder / kStreamLogFileName, std::move(header));
+    GlobalLogger().Open(streamId, streamFolder / kStreamLogFileName, std::move(header));
 }
 
-void CloseStreamLog() { GlobalLogger().Close(); }
+void CloseStreamLog(const std::string& streamId) { GlobalLogger().Close(streamId); }
+
+StreamScope::StreamScope(std::string streamId) : m_previous(std::exchange(currentStream, std::move(streamId))) {}
+
+StreamScope::~StreamScope() { currentStream = std::move(m_previous); }
+
+std::string CurrentStream() { return currentStream; }
 
 void Flush() { GlobalLogger().Flush(); }
 

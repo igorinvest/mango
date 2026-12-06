@@ -18,8 +18,7 @@
 namespace mango::remote
 {
 
-// B's copy of each source peer's library (step 8 of
-// docs/scope/hybrid_streaming_architecture.md), fetched over the link as
+// B's copy of each source peer's library, fetched over the link as
 // /library when it connects, with covers saved under coverFolder. Entries
 // are LibraryEntry with "remote:<peerId>:<fastHash>" ids (see
 // RemoteEntryId) and the peer's id and name. A library stays known while

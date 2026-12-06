@@ -9,6 +9,7 @@
 #include "configuration/CallbackRegister.hpp"
 #include "pipeline/TrackRequest.hpp"
 #include "pipeline/stream/profiles/PlaylistType.hpp"
+#include "pipeline/stream/target/StreamDevice.hpp"
 
 namespace mango
 {
@@ -280,6 +281,35 @@ struct TranscodeStatus
     std::string error;
 };
 
+// What an app sets up once, when it creates its Engine. Every field is
+// optional: left empty, the engine does what it does without it.
+struct EngineOptions
+{
+    // Where settings, the library and the remote identity and peers are
+    // kept (UTF-8). Empty: the platform's default (see
+    // File::getApplicationDataPath). Applied before the engine reads
+    // anything, so only the first Engine of a process sets it.
+    std::string dataFolder = {};
+
+    // The native "pick a video file" dialog. Empty: SelectFile logs a
+    // warning and adds nothing.
+    CallbackRegister::OpenFileHandler openFile = {};
+
+    // The native "pick a folder" dialog. Empty: SelectFolder logs a warning
+    // and adds nothing.
+    CallbackRegister::OpenFolderHandler openFolder = {};
+
+    // The native secret store (Keychain, Credential Manager) that keeps this
+    // device's remote streaming key. Empty: the key stays in
+    // remote/identity.json, readable only by the user. A key already in that
+    // file moves into the store.
+    CallbackRegister::SecretStoreHandlers secretStore = {};
+
+    // The app's version, for each stream log's header line and the version
+    // paired Mangos see. Empty: none.
+    std::string appVersion = {};
+};
+
 // Public entry point into the Mango engine. This is the only header a
 // consuming app (test harness or a native macOS/Windows shell) should need —
 // everything else (httplib, glaze, the HTTP routes, the stream pipeline) is
@@ -287,7 +317,9 @@ struct TranscodeStatus
 class Engine
 {
    public:
-    Engine();
+    // Everything in options is in place before the engine uses it. The
+    // regular calls below are for after.
+    explicit Engine(EngineOptions options = {});
     ~Engine();
 
     Engine(const Engine&) = delete;
@@ -306,20 +338,6 @@ class Engine
     void Stop();
 
     ServerStatus GetStatus() const;
-
-    // Registers the native "pick a video file" dialog. If unset, SelectFile
-    // logs a warning and adds nothing.
-    void SetOpenFileHandler(CallbackRegister::OpenFileHandler handler);
-
-    // Registers the native "pick a folder" dialog. If unset, SelectFolder
-    // logs a warning and adds nothing.
-    void SetOpenFolderHandler(CallbackRegister::OpenFolderHandler handler);
-
-    // Registers the native secret store (Keychain, Credential Manager) that
-    // keeps this device's remote streaming key. Call before Start. If unset,
-    // the key stays in remote/identity.json, readable only by the user. A
-    // key already in that file moves into the store.
-    void SetSecretStoreHandlers(CallbackRegister::SecretStoreHandlers handlers);
 
     // Base64-encoded security-scoped bookmarks (macOS) for every file and
     // every added folder currently in the library. Call at startup, before accepting requests,
@@ -485,10 +503,12 @@ class Engine
     // kind: DASH (the default, for Chromecast) or HLS (for local
     // AVPlayer/AirPlay playback). deviceKey ("chromecast:<id>", see
     // CastDevice::castId) applies that TV's settings from device-profiles.json;
-    // empty uses the defaults. Returns JSON — see StreamInitiation for the
-    // shape.
+    // empty uses the defaults. device is where it plays, for the stream's
+    // folder under the logs folder (see StreamFolders); the default is
+    // "Other". Returns JSON — see StreamInitiation for the shape.
     [[nodiscard]] std::string InitiateStreamJson(const std::string& fastHash, const TrackRequest& tracks,
-        PlaylistType playlist = PlaylistType::DASH, const std::string& deviceKey = {}) const;
+        PlaylistType playlist = PlaylistType::DASH, const std::string& deviceKey = {},
+        const StreamDevice& device = {}) const;
 
     // A TV (deviceKey as for InitiateStreamJson) couldn't play the paired
     // peer's video fastHash from the peer's own address (path "direct"):
@@ -647,6 +667,13 @@ class Engine
     [[nodiscard]] bool GetListenOnlyWhileStreaming() const;
     void SetListenOnlyWhileStreaming(bool enabled);
 
+    // "One video at a time" (default false; see OneStreamSetting): every
+    // stream start stops every other stream - a paired Mango's, a TV
+    // browsing Mango - and deletes its converted files. Applies from the
+    // next stream start.
+    [[nodiscard]] bool GetOneStreamAtATime() const;
+    void SetOneStreamAtATime(bool enabled);
+
     // "Share library with TVs (DLNA)" (default false; see DlnaServerSetting):
     // Mango as a DLNA media server that TVs browse (see
     // dlna/server/DlnaMediaServer.hpp). Applies right away; while on, the
@@ -655,16 +682,12 @@ class Engine
     void SetDlnaServerEnabled(bool enabled);
 
     // Writes one line into the engine's log, so the app's decisions and the
-    // engine's share one timeline (see docs/logging-scope.md). level is
+    // engine's share one timeline. level is
     // "Error", "Warning", "Info" or "Debug" (unknown: Info); category is one
     // of the app's: "App", "Playlist", "UI". While a stream is current the
     // line lands in its folder's mango.log, next to ffmpeg.log. Never blocks
     // on I/O; a disabled Debug line costs only the call.
     void Log(const std::string& level, const std::string& category, const std::string& message);
-
-    // The app's version, for each stream log's header line. Call once at
-    // startup.
-    void SetAppVersion(const std::string& version);
 
     // Where settings.json and the hand-edited files (device-profiles.json,
     // encoding-defaults.json, stream-profiles.json) are: the app data
@@ -690,6 +713,10 @@ class Engine
    private:
     struct Impl;
     std::unique_ptr<Impl> impl;
+
+    // Applies what must be in place before Impl's members are built.
+    static std::unique_ptr<Impl> MakeImpl(const EngineOptions& options);
+    void ApplyAppVersion(const std::string& version);
 };
 
 }  // namespace mango

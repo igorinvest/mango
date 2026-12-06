@@ -86,7 +86,7 @@ StreamInitiation EngineRemote::Initiate(
     const std::string& entryId, const TrackRequest& tracks, PlaylistType playlist, const std::string& deviceKey)
 {
     const auto parts = remote::RemoteEntryId::Parse(entryId);
-    const auto serverUrl = parts ? m_session.Open() : std::nullopt;
+    const auto serverUrl = parts ? m_session.Open(StreamOwner::App()) : std::nullopt;
     if (!serverUrl)
     {
         StreamInitiation failed;
@@ -100,7 +100,7 @@ StreamInitiation EngineRemote::Initiate(
     payload.path = "relay";
     if (!payload.success)
     {
-        m_session.NotePlaybackEnded();
+        m_session.NotePlaybackEnded(StreamOwner::App());
         return payload;
     }
     ChoosePath(entryId, parts->peerId, deviceKey, payload);
@@ -142,7 +142,7 @@ bool EngineRemote::FailedBefore(const std::string& peerId, const std::string& de
 std::optional<std::string> EngineRemote::FallBackToRelay(const std::string& entryId, const std::string& deviceKey)
 {
     const auto parts = remote::RemoteEntryId::Parse(entryId);
-    const auto serverUrl = parts ? m_session.Open() : std::nullopt;
+    const auto serverUrl = parts ? m_session.Open(StreamOwner::App()) : std::nullopt;
     if (!serverUrl)
     {
         return std::nullopt;
@@ -203,7 +203,7 @@ PlaybackEndKind EngineRemote::Classify(const std::string& entryId, const PlayerE
         stream ? stream->lastPosition : std::nullopt, stream && stream->stoppedByUser);
     if (kind == PlaybackEndKind::Finished || kind == PlaybackEndKind::Stopped)
     {
-        m_session.NotePlaybackEnded();
+        m_session.NotePlaybackEnded(StreamOwner::App());
         m_remote.Core().Playback().Ended(entryId);
     }
     return kind;
@@ -213,7 +213,7 @@ void EngineRemote::NoteStoppedByUser(const std::string& entryId)
 {
     m_remote.Core().Playback().NoteStoppedByUser(entryId);
     m_remote.Core().Playback().Ended(entryId);
-    m_session.NotePlaybackEnded();
+    m_session.NotePlaybackEnded(StreamOwner::App());
 }
 
 std::string EngineRemote::EntryForUrl(const std::string& contentUrl) const

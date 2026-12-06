@@ -13,8 +13,7 @@ namespace mango
 // the peer (StreamInitiation::path "direct"): B reaching the peer doesn't
 // prove the TV can, since guest networks and isolating mesh nodes may block
 // it. A load error, or no progress within the stall timeout, means the
-// session reloads through B's relay (see
-// docs/scope/direct-lan-playback-scope.md, section 3). Session thread only.
+// session reloads through B's relay. Session thread only.
 class DirectFallbackWatch
 {
    public:

@@ -141,8 +141,8 @@ class MediaBackend
 class MediaBackends
 {
    public:
-    // The process's backend, created on first use. Only the ffmpeg one
-    // exists today.
+    // The process's backend, created on first use: the ffmpeg one, or
+    // NoMediaBackend in a build without conversion (MANGO_CONVERSION=OFF).
     [[nodiscard]] static MediaBackend& Get();
 
     // Replaces the backend, for tests (see tests/FakeMediaBackend.hpp).

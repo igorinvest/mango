@@ -5,6 +5,7 @@
 #include <optional>
 #include <stdexcept>
 
+#include "../configuration/OneStreamSetting.hpp"
 #include "../configuration/TrackPreferencesStore.hpp"
 #include "../file/File.hpp"
 #include "stream/subtitles/SubtitleExtractor.hpp"
@@ -28,8 +29,9 @@ std::optional<int> TrackIndex(const std::optional<Track>& track)
 }
 }  // namespace
 
-std::expected<StreamInitiationResult, ConversionError> StreamPipeline::InitiateStream(
-    const std::string& libraryId, const TrackRequest& request, const StreamTarget& target)
+std::expected<StreamInitiationResult, ConversionError> StreamPipeline::InitiateStream(const StreamOwner& owner,
+    const std::string& libraryId, const TrackRequest& request, const StreamTarget& target,
+    const StreamDevice& device)
 {
     auto fileRecord = Library::GetInstance().GetCachedFile(libraryId);
     if (!fileRecord)
@@ -42,28 +44,32 @@ std::expected<StreamInitiationResult, ConversionError> StreamPipeline::InitiateS
     RememberFolderChoice(*fileRecord, request, trackList);
 
     // Serializes the whole check/stop/start decision: StreamManager's
-    // getters, StopCurrentStream and StartStream each lock it individually,
-    // so without this, two overlapping InitiateStream calls (e.g. quickly
+    // getters, StopStream and StartStream each lock it individually, so
+    // without this, two overlapping InitiateStream calls (e.g. quickly
     // switching subtitle then audio track) can interleave and one's
-    // StopCurrentStream can delete the stream folder out from under the
-    // other's freshly-started ffmpeg.
+    // StopStream can delete the stream folder out from under the other's
+    // freshly-started ffmpeg. One for every owner: a start may stop
+    // another owner's stream on the same device.
     static std::mutex switchMutex;
     std::lock_guard switchLock(switchMutex);
 
-    const auto start = StartOrReuse(*fileRecord, trackList, target);
+    const auto start = StartOrReuse(owner, *fileRecord, trackList, target, device);
     if (!start)
     {
         return std::unexpected(start.error());
     }
+    const Log::StreamScope scope(start->streamId);
 
     // Extracted after the switch above (rather than before it) so it always
-    // lands in the folder that's actually current — StopCurrentStream deletes
-    // the whole stream folder, so extracting first let a restart wipe the
+    // lands in the folder that's actually current — StopStream cleans the
+    // whole stream folder, so extracting first let a restart wipe the
     // sidecar file right after writing it.
     std::optional<std::string> subtitleAddress;
-    if (target.profile.sidecarSubtitles)
+    const auto stream = StreamManager::GetInstance().GetStream(owner);
+    if (target.profile.sidecarSubtitles && stream)
     {
-        subtitleAddress = PrepareSidecarSubtitles(*fileRecord, start->streamId, trackList.subtitleTrack);
+        subtitleAddress =
+            PrepareSidecarSubtitles(*fileRecord, start->streamId, stream->folder, trackList.subtitleTrack);
     }
 
     return StreamInitiationResult{.streamId = start->streamId,
@@ -114,68 +120,81 @@ void StreamPipeline::RememberFolderChoice(
     FolderTrackMemory::GetInstance().RememberChosen(fileRecord.filePath, request, trackList);
 }
 
-bool StreamPipeline::CanReuseCurrentStream(
-    const FileRecord& fileRecord, const TrackList& trackList, const StreamTarget& target)
+bool StreamPipeline::CanReuse(const std::optional<StreamInfo>& current, const FileRecord& fileRecord,
+    const TrackList& trackList, const StreamTarget& target)
 {
-    auto& manager = StreamManager::GetInstance();
-    const auto currentFile = manager.GetCurrentFileRecord();
-    const auto currentTracks = manager.GetCurrentTrackList();
-
     // A failed conversion is restarted even for an identical request —
     // reusing it would hand out a stream that stops wherever ffmpeg died.
     // A changed preset, mode or TV profile restarts it too. Without sidecar
     // subtitles (HLS) the subtitle track is muxed into the stream, so a
-    // different one needs a new conversion as well.
-    return currentFile && currentTracks && !manager.HasCurrentTranscodeFailed() &&
-           fileRecord.fastHash == currentFile->fastHash && manager.GetCurrentTarget() == target &&
-           TrackIndex(currentTracks->audioTrack) == TrackIndex(trackList.audioTrack) &&
-           TrackIndex(currentTracks->videoTrack) == TrackIndex(trackList.videoTrack) &&
+    // different one needs a new conversion as well. Another owner's stream
+    // is never reused (see StreamOwner).
+    const auto& tracks = current ? current->trackList : TrackList{};
+    return current && !current->failed && fileRecord.fastHash == current->record.fastHash &&
+           current->target == target && TrackIndex(tracks.audioTrack) == TrackIndex(trackList.audioTrack) &&
+           TrackIndex(tracks.videoTrack) == TrackIndex(trackList.videoTrack) &&
            (!target.profile.MuxesSubtitles() ||
-               TrackIndex(currentTracks->subtitleTrack) == TrackIndex(trackList.subtitleTrack));
+               TrackIndex(tracks.subtitleTrack) == TrackIndex(trackList.subtitleTrack));
 }
 
-std::expected<StreamPipeline::StreamStart, ConversionError> StreamPipeline::StartOrReuse(
-    const FileRecord& fileRecord, const TrackList& trackList, const StreamTarget& target)
+std::expected<StreamPipeline::StreamStart, ConversionError> StreamPipeline::StartOrReuse(const StreamOwner& owner,
+    const FileRecord& fileRecord, const TrackList& trackList, const StreamTarget& target,
+    const StreamDevice& device)
 {
-    if (CanReuseCurrentStream(fileRecord, trackList, target))
-    {
-        return CurrentStreamStart(target.profile, false);
-    }
-
     auto& manager = StreamManager::GetInstance();
-    if (manager.GetCurrentFileRecord())
+    if (OneStreamSetting::Get())
     {
-        manager.StopCurrentStream();
+        manager.StopOtherStreams(owner);
     }
 
-    const auto started = manager.StartStream(fileRecord, trackList, target);
+    auto started = ReuseOrStart(owner, fileRecord, trackList, target, device);
+
+    // After the start, reused or new: stopping is quick, and nobody waits
+    // for the deleting.
+    manager.StopUnusedStreams();
+    manager.CleanUpFoldersLater();
+    return started;
+}
+
+std::expected<StreamPipeline::StreamStart, ConversionError> StreamPipeline::ReuseOrStart(const StreamOwner& owner,
+    const FileRecord& fileRecord, const TrackList& trackList, const StreamTarget& target,
+    const StreamDevice& device)
+{
+    auto& manager = StreamManager::GetInstance();
+    const auto current = manager.GetStream(owner);
+    if (CanReuse(current, fileRecord, trackList, target))
+    {
+        manager.NoteDevice(owner, device);
+        return StreamStartOf(current->streamId, target.profile, false);
+    }
+
+    manager.StopStream(owner);
+    const auto started = manager.StartStream(owner, fileRecord, trackList, target, device);
     if (!started)
     {
         return std::unexpected(started.error());
     }
-    return CurrentStreamStart(target.profile, true);
+    return StreamStartOf(*started, target.profile, true);
 }
 
-StreamPipeline::StreamStart StreamPipeline::CurrentStreamStart(
-    const StreamProfile& profile, bool startedNewTranscode)
+StreamPipeline::StreamStart StreamPipeline::StreamStartOf(
+    const std::string& streamId, const StreamProfile& profile, bool startedNewTranscode)
 {
-    // Only read under InitiateStream's switchMutex, so nothing replaced the
-    // stream since it was reused or started.
-    const auto streamId = StreamManager::GetInstance().GetCurrentStreamId().value_or("");
     return StreamStart{.streamId = streamId,
         .streamAddress = StreamId::EntryPath(streamId, profile.defaultFileName + profile.defaultExtension),
         .startedNewTranscode = startedNewTranscode};
 }
 
 std::optional<std::string> StreamPipeline::PrepareSidecarSubtitles(const FileRecord& fileRecord,
-    const std::string& streamId, const std::optional<SubtitleTrack>& subtitleTrack)
+    const std::string& streamId, const std::filesystem::path& streamFolder,
+    const std::optional<SubtitleTrack>& subtitleTrack)
 {
     // No subtitles asked for yet: extract them all in the background so
     // they're likely on disk by the time the user picks one, and the
     // switch can happen in place on the TV.
     if (!subtitleTrack)
     {
-        SubtitleExtractor::ExtractAllInBackground(fileRecord);
+        SubtitleExtractor::ExtractAllInBackground(fileRecord, streamFolder);
         return std::nullopt;
     }
 
@@ -185,17 +204,17 @@ std::optional<std::string> StreamPipeline::PrepareSidecarSubtitles(const FileRec
     // the built-in tracks follow in the background.
     if (fileRecord.FindExternalSubtitle(subtitleTrack->index))
     {
-        SubtitleExtractor::ExtractAllInBackground(fileRecord);
-        return SubtitleExtractor::WaitUntilExtracted(fileRecord, subtitleTrack->index)
+        SubtitleExtractor::ExtractAllInBackground(fileRecord, streamFolder);
+        return SubtitleExtractor::WaitUntilExtracted(fileRecord, streamFolder, subtitleTrack->index)
             ? std::optional(address)
             : std::nullopt;
     }
 
     // The picked track is needed right now — and extracting every track
     // costs about the same single pass over the file as extracting one.
-    SubtitleExtractor::ExtractAll(fileRecord);
+    SubtitleExtractor::ExtractAll(fileRecord, streamFolder);
 
-    if (!SubtitleExtractor::IsExtracted(fileRecord, subtitleTrack->index))
+    if (!SubtitleExtractor::IsExtracted(streamFolder, subtitleTrack->index))
     {
         return std::nullopt;
     }

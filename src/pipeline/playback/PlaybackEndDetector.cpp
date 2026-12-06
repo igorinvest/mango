@@ -210,22 +210,19 @@ PlayerEnd PlaybackEndDetector::FromLocalEnd(const std::string& endReason, double
 void PlaybackEndDetector::NotifyStoppedByUser(const std::string& fastHash)
 {
     std::lock_guard lock(m_mutex);
-    m_stoppedByUserFastHash = fastHash;
+    m_stoppedByUser.insert(fastHash);
 }
 
 void PlaybackEndDetector::BeginSession(const std::string& fastHash)
 {
     std::lock_guard lock(m_mutex);
-    if (m_stoppedByUserFastHash == fastHash)
-    {
-        m_stoppedByUserFastHash.reset();
-    }
+    m_stoppedByUser.erase(fastHash);
 }
 
 bool PlaybackEndDetector::IsStoppedByUser(const std::string& fastHash) const
 {
     std::lock_guard lock(m_mutex);
-    return m_stoppedByUserFastHash == fastHash;
+    return m_stoppedByUser.contains(fastHash);
 }
 
 std::string PlaybackEndDetector::ToString(PlaybackEndKind kind)

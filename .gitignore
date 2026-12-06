@@ -139,8 +139,9 @@ vcpkg_installed/
 # debug information files
 *.dwo
 
-# test output & cache
-Testing/
+# test output & cache (CTest's, at the top only: docs/testing is ours, and
+# git ignores case on macOS)
+/Testing/
 .cache/
 
 # Per-machine overrides for the Xcode "Build engine" phase

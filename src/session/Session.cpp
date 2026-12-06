@@ -171,6 +171,11 @@ void Session::SetListenOnlyWhileStreaming(bool enabled)
     m_core->Post([core = m_core.get(), enabled] { core->SetListenOnlyWhileStreaming(enabled); });
 }
 
+void Session::SetOneStreamAtATime(bool enabled)
+{
+    m_core->Post([core = m_core.get(), enabled] { core->SetOneStreamAtATime(enabled); });
+}
+
 void Session::SetDlnaServerEnabled(bool enabled)
 {
     m_core->Post([core = m_core.get(), enabled] { core->SetDlnaServerEnabled(enabled); });

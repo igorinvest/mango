@@ -14,26 +14,25 @@ namespace mango
 class EngineRemoteHost final : public remote::RemoteHost
 {
    public:
-    EngineRemoteHost(const Engine& engine, StreamingSession& session, CurrentConversion& conversion);
+    EngineRemoteHost(const Engine& engine, StreamingSession& session);
 
     std::vector<LibraryEntry> SharedLibrary() override;
     std::optional<std::filesystem::path> CoverFile(const std::string& fastHash) override;
-    remote::HostedStream StartStream(
-        const std::string& fastHash, const TrackRequest& tracks, const StreamTarget& target) override;
+    remote::HostedStream StartStream(const std::string& fastHash, const TrackRequest& tracks,
+        const StreamTarget& target, const StreamDevice& device) override;
     std::optional<std::string> ServerUrl() override;
     bool WriteDirectProbe(const std::string& streamId, const std::string& value) override;
-    std::string CurrentStreamFastHash() override;
-    TranscodeStatus CurrentTranscode() override;
+    std::string CurrentStreamFastHash(const std::string& peerId) override;
+    TranscodeStatus CurrentTranscode(const std::string& peerId) override;
     std::string Title(const std::string& fastHash) override;
     void PlaybackStarted(const std::string& fastHash, double startSeconds) override;
-    void ReportPlaybackProgress(
-        const std::string& fastHash, double positionSeconds, int audioTrackId, int subtitleTrackId) override;
-    void PlaybackEnded(const std::string& fastHash) override;
+    void ReportPlaybackProgress(const std::string& peerId, const std::string& fastHash, double positionSeconds,
+        int audioTrackId, int subtitleTrackId) override;
+    void PlaybackEnded(const std::string& peerId, const std::string& fastHash) override;
 
    private:
     const Engine& m_engine;
     StreamingSession& m_session;
-    CurrentConversion& m_conversion;
 };
 
 }  // namespace mango

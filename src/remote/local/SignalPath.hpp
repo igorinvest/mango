@@ -11,8 +11,7 @@ class SignalingClient;
 
 // Carries the signed offers and answers to a paired peer: over local
 // signaling while the peer is seen on this network, otherwise through the
-// signaling service, as before (see docs/scope/local-pairing-scope.md,
-// section 2). What it carries is checked on arrival exactly as before, so
+// signaling service, as before. What it carries is checked on arrival exactly as before, so
 // the path itself needs no trust. PeerLink leaves out the STUN servers on
 // the local path, so a connection there works with no internet.
 //

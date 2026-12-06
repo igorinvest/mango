@@ -6,12 +6,14 @@
 #include <format>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string_view>
 #include <vector>
 
 #include "../pipeline/library/Library.hpp"
+#include "../pipeline/StreamId.hpp"
 #include "../remote/forwarding/RemoteLinkHandler.hpp"
 #include "../pipeline/stream/StreamManager.hpp"
 #include "../pipeline/stream/subtitles/SubtitleExtractor.hpp"
@@ -29,7 +31,7 @@ namespace
 // the whole session — so a request for a track still being extracted waits
 // for the extraction instead. Only for the file currently streaming: starting
 // an extraction for any other file would cancel the current one's.
-void WaitForSubtitleTrack(const FileRecord &fileRecord, const std::string &filename)
+void WaitForSubtitleTrack(const FoundStream &stream, const std::string &filename)
 {
     const auto stem = std::filesystem::path(filename).stem().string();
     int subtitleTrackIndex = 0;
@@ -40,7 +42,7 @@ void WaitForSubtitleTrack(const FileRecord &fileRecord, const std::string &filen
         return;
     }
 
-    SubtitleExtractor::WaitUntilExtracted(fileRecord, subtitleTrackIndex);
+    SubtitleExtractor::WaitUntilExtracted(stream.record, stream.folder, subtitleTrackIndex);
 }
 
 // "2026-10-24 13:31:56.755123" — ffmpeg's "-loglevel datetime"
@@ -109,7 +111,7 @@ struct CoverContent
 std::optional<CoverContent> ReadCover(const std::string &streamId, const std::string &client)
 {
     const auto stream = StreamManager::GetInstance().FindStream(streamId);
-    const auto fileRecord = stream ? Library::GetInstance().GetCachedFile(stream->fastHash) : std::nullopt;
+    const auto fileRecord = stream ? Library::GetInstance().GetCachedFile(stream->record.fastHash) : std::nullopt;
     if (!fileRecord || !fileRecord->coverFileName)
     {
         return std::nullopt;
@@ -140,26 +142,31 @@ bool IsCompleteManifest(const std::string &filename, std::string_view content)
 }
 
 // Answers a cut-off read with the last complete copy of that manifest served.
-// One slot is enough: only one stream converts at a time.
+// One per manifest: streams of several owners convert at once.
 std::optional<std::string> WithLastCompleteFallback(
     const std::filesystem::path &filepath, std::optional<std::string> content)
 {
+    // Few streams run at once; dropped wholesale past this so stopped
+    // streams' copies don't pile up.
+    constexpr std::size_t kMaxManifests = 16;
     static std::mutex mutex;
-    static std::filesystem::path lastPath;
-    static std::string lastContent;
+    static std::map<std::filesystem::path, std::string> lastComplete;
 
     std::lock_guard lock(mutex);
     if (content && IsCompleteManifest(filepath.filename().string(), *content))
     {
-        lastPath = filepath;
-        lastContent = *content;
+        if (lastComplete.size() >= kMaxManifests && !lastComplete.contains(filepath))
+        {
+            lastComplete.clear();
+        }
+        lastComplete.insert_or_assign(filepath, *content);
         return content;
     }
 
-    if (content && lastPath == filepath)
+    if (const auto found = lastComplete.find(filepath); content && found != lastComplete.end())
     {
         LogRead(filepath, std::format("cut off at {} bytes - served last complete copy", content->size()));
-        return lastContent;
+        return found->second;
     }
     return std::nullopt;
 }
@@ -167,11 +174,11 @@ std::optional<std::string> WithLastCompleteFallback(
 // A file of the stream a /stream/<streamid>/<filename> request names.
 struct StreamFile
 {
-    FileRecord fileRecord;
+    FoundStream stream;
     std::filesystem::path path;
 };
 
-// nullopt unless streamid is the current stream's (see StreamId) and
+// nullopt unless streamid is a running stream's (see StreamId) and
 // filename a plain name (no "..", separators or drive prefixes). The ID is
 // only compared, never joined onto a path.
 std::optional<StreamFile> ResolveStreamFile(const std::string &streamId, const std::string &filename)
@@ -181,26 +188,25 @@ std::optional<StreamFile> ResolveStreamFile(const std::string &streamId, const s
         return std::nullopt;
     }
 
-    auto fileRecord = StreamManager::GetInstance().FindStream(streamId);
-    if (!fileRecord)
+    auto stream = StreamManager::GetInstance().FindStream(streamId);
+    if (!stream)
     {
         return std::nullopt;
     }
 
-    auto path = fileRecord->getStreamFolder() / filename;
-    return StreamFile{std::move(*fileRecord), std::move(path)};
+    auto path = stream->folder / filename;
+    return StreamFile{std::move(*stream), std::move(path)};
 }
 
 // stream.ts of a Progressive (DLNA) stream: joined from its segments, never
 // a file on disk.
-bool IsProgressiveEntry(const std::string &filename)
+bool IsProgressiveEntry(const FoundStream &stream, const std::string &filename)
 {
     if (filename != StreamOutputLayout::kProgressiveStreamName)
     {
         return false;
     }
-    const auto target = StreamManager::GetInstance().GetCurrentTarget();
-    return target && target->playlist == PlaylistType::Progressive;
+    return stream.target && stream.target->playlist == PlaylistType::Progressive;
 }
 
 bool IsRegularFile(const std::filesystem::path &filepath)
@@ -402,8 +408,10 @@ void ServerWrapper::setupLogger()
                 return;
             }
 
-            // Segment and manifest requests belong to the stream; the rest
-            // (covers, rejected requests) to the server.
+            // Segment and manifest requests belong to the stream (and go to
+            // its log only); the rest (covers, rejected requests) to the
+            // server.
+            const Log::StreamScope scope(StreamId::FromStreamUrl(req.path).value_or(""));
             const auto category = req.path.starts_with("/stream/") || req.path.starts_with("/remote/")
                                        ? LogCategory::Stream
                                        : LogCategory::Server;
@@ -428,6 +436,7 @@ void ServerWrapper::setupStreamRoutes()
         [](const httplib::Request &req, httplib::Response &res)
         {
             const std::string filename = req.path_params.at("filename");
+            const Log::StreamScope scope(req.path_params.at("streamid"));
 
             const auto resolved = ResolveStreamFile(req.path_params.at("streamid"), filename);
             if (!resolved)
@@ -437,15 +446,15 @@ void ServerWrapper::setupStreamRoutes()
             }
             const fs::path filepath = resolved->path;
 
-            if (IsProgressiveEntry(filename))
+            if (IsProgressiveEntry(resolved->stream, filename))
             {
-                ProgressiveStream::Serve(req, res, resolved->fileRecord, req.path_params.at("streamid"));
+                ProgressiveStream::Serve(req, res, resolved->stream, req.path_params.at("streamid"));
                 return;
             }
 
             if (filename.ends_with(".vtt") && !IsRegularFile(filepath))
             {
-                WaitForSubtitleTrack(resolved->fileRecord, filename);
+                WaitForSubtitleTrack(resolved->stream, filename);
             }
 
             if (!IsRegularFile(filepath))
@@ -454,7 +463,7 @@ void ServerWrapper::setupStreamRoutes()
                 return;
             }
 
-            StreamActivity::NoteRequest();
+            StreamActivity::NoteRequest(resolved->stream.owner);
 
             std::string mime = NetworkUtils::Get_mime_type(filename);
 

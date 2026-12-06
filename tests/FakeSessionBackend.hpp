@@ -33,9 +33,14 @@ class FakeSessionBackend final : public mango::SessionBackend
     std::string subtitleSwitchResult = "Success";
     // InitiateStream answers path "direct" from this serverUrl; empty: no path.
     std::string directServerUrl;
+    // The device of the last InitiateStream.
+    StreamDevice lastStreamDevice;
     // A paired Mango's devices, and what a push to them answers.
     std::vector<mango::ReceiverDevice> peerDevices;
     std::string pushError;
+    // The app's own conversion, and the one a paired Mango runs here.
+    mango::TranscodeStatus transcode;
+    mango::TranscodeStatus peerTranscode;
     std::map<std::string, std::string> sessionSettings;
     mango::SettingsState settings;
 
@@ -105,7 +110,16 @@ class FakeSessionBackend final : public mango::SessionBackend
         return folders;
     }
     mango::LibraryScanInfo GetScanStatus() override { return {}; }
-    mango::TranscodeStatus GetTranscodeStatus() override { return {}; }
+    mango::TranscodeStatus GetTranscodeStatus() override
+    {
+        std::lock_guard lock(m_mutex);
+        return transcode;
+    }
+    mango::TranscodeStatus GetPeerTranscodeStatus(const mango::ReceiverDevice&) override
+    {
+        std::lock_guard lock(m_mutex);
+        return peerTranscode;
+    }
     double SecondsSinceLastStreamRequest() override { return -1; }
     void SelectFile() override {}
     void SelectFolder() override {}
@@ -141,6 +155,7 @@ class FakeSessionBackend final : public mango::SessionBackend
     {
         Locked([&] { settings.listenOnlyWhileStreaming = enabled; });
     }
+    void SetOneStreamAtATime(bool enabled) override { Locked([&] { settings.oneStreamAtATime = enabled; }); }
     void SetDlnaServerEnabled(bool enabled) override { Locked([&] { settings.dlnaServerEnabled = enabled; }); }
     void SetDeviceKindEnabled(const std::string& kind, bool enabled) override
     {
@@ -226,8 +241,12 @@ class FakeSessionBackend final : public mango::SessionBackend
     // Records "initiate <fastHash> audio=<id|auto> sub=<id|auto>"; plays a
     // chosen track as is, else the entry's default (the engine's pick).
     mango::StreamInitiation InitiateStream(const std::string& fastHash, const TrackRequest& tracks, PlaylistType playlist,
-        const std::string& deviceKey) override
+        const std::string& deviceKey, const StreamDevice& device) override
     {
+        {
+            std::lock_guard lock(m_mutex);
+            lastStreamDevice = device;
+        }
         const auto describe = [](std::optional<int> id) { return id ? std::to_string(*id) : std::string("auto"); };
         Record(std::format("initiate {} audio={} sub={}{}{}", fastHash, describe(tracks.audioTrackId),
             describe(tracks.subtitleTrackId), playlist == PlaylistType::HLS ? " hls" : "", deviceKey.empty() ? "" : " device=" + deviceKey));

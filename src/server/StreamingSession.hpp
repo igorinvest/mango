@@ -1,12 +1,14 @@
 #pragma once
 
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
 
 #include "../Engine.hpp"
+#include "../pipeline/stream/target/StreamOwner.hpp"
 #include "ServerWrapper.hpp"
 #include "SessionPolicy.hpp"
 
@@ -14,6 +16,8 @@
 // start opens it on the current LAN address, and it closes when playback
 // ends, after a long idle, or when the engine stops (see SessionPolicy for
 // the rule). So nothing listens on a network the user isn't casting on.
+// Each stream owner (see StreamOwner) has its own SessionPolicy: the port
+// closes once every owner's playback has ended.
 // With "listen only while streaming" off (see ListenModeSetting) it stays
 // open while enabled, and follows the LAN address when it changes.
 class StreamingSession
@@ -29,11 +33,11 @@ public:
     // Engine::Stop: closes the listener and stops the watchdog.
     void Disable();
 
-    // A stream is about to be handed out: listens on the current LAN address
-    // (see NetworkUtils::GetLanIPAddress) and returns the
+    // owner's stream is about to be handed out: listens on the current LAN
+    // address (see NetworkUtils::GetLanIPAddress) and returns the
     // "http://<ip>:<port>" its URLs start with. std::nullopt when disabled
     // or the address can't be bound.
-    std::optional<std::string> Open();
+    std::optional<std::string> Open(const StreamOwner& owner);
 
     // The setting changed. Turned off: listens now. Turned on: the session
     // closes like after a playback end — once nothing is fetched for a
@@ -45,12 +49,12 @@ public:
     // Released: back to the setting, closing like after a playback end.
     void SetHeldOpen(bool held);
 
-    // A player said this server's playback ended.
-    void NotePlaybackEnded();
+    // A player said owner's playback from this server ended.
+    void NotePlaybackEnded(const StreamOwner& owner);
 
-    // A TV status poll shows this server's current stream still playing,
+    // A TV status poll shows owner's stream from this server still playing,
     // paused or buffering.
-    void NoteStillPlaying();
+    void NoteStillPlaying(const StreamOwner& owner);
 
     mango::ServerStatus GetStatus() const;
 
@@ -80,7 +84,9 @@ private:
 
     mutable std::mutex m_mutex;
     std::condition_variable m_wake;
-    SessionPolicy m_policy;
+    // By owner key, while its playback may still need the port. Empty key:
+    // the port left open by a released hold.
+    std::map<std::string, SessionPolicy> m_policies;
     bool m_enabled = false;
     bool m_open = false;
     bool m_listenOnlyWhileStreaming = true;

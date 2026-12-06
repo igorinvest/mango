@@ -13,7 +13,7 @@ namespace remote
 class RemoteCore;
 }
 
-// A's side of pushing (see docs/scope/peer-push-scope.md, section 5): a
+// A's side of pushing: a
 // paired Mango's devices ("peer:<peerId>:<targetId>", kind "peer"), asked
 // to play over the link, with their status and commands going the same
 // way.
@@ -40,6 +40,10 @@ class PeerReceiver final : public Receiver
 
     std::string AskToPlay(const ReceiverDevice& device, const std::string& fastHash, double startSeconds,
         const TrackRequest& tracks) override;
+
+    // The paired Mango a device of this kind belongs to; std::nullopt for
+    // any other device.
+    [[nodiscard]] static std::optional<std::string> PeerIdOf(const std::string& receiverId);
 
    private:
     struct TargetId

@@ -1,45 +1,22 @@
 #include "NetworkUtils.hpp"
 
-#ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-
-#pragma comment(lib, "ws2_32.lib")
-
-#else
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#endif
-
 #include <algorithm>
 #include <cstring>
 
 #include "../configuration/Settings.hpp"
+#include "../platform/SocketApi.hpp"
 
 namespace {
 
 bool IsPortAvailable(int port) {
-#ifdef _WIN32
-  WSADATA wsaData;
+  const Socket sock(SOCK_STREAM);
 
-  if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
-    return false;
-  }
-#endif
-
-  int sock = socket(AF_INET, SOCK_STREAM, 0);
-
-  if (sock < 0) {
-#ifdef _WIN32
-    WSACleanup();
-#endif
+  if (!sock.IsOpen()) {
     return false;
   }
 
   int reuse = 1;
-  setsockopt(sock, SOL_SOCKET, SO_REUSEADDR,
+  setsockopt(Native(sock), SOL_SOCKET, SO_REUSEADDR,
              reinterpret_cast<const char *>(&reuse), sizeof(reuse));
 
   sockaddr_in addr{};
@@ -48,17 +25,8 @@ bool IsPortAvailable(int port) {
   addr.sin_addr.s_addr = INADDR_ANY;
   addr.sin_port = htons(static_cast<uint16_t>(port));
 
-  const bool available =
-      bind(sock, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0;
-
-#ifdef _WIN32
-  closesocket(sock);
-  WSACleanup();
-#else
-  close(sock);
-#endif
-
-  return available;
+  return bind(Native(sock), reinterpret_cast<sockaddr *>(&addr),
+              sizeof(addr)) == 0;
 }
 
 bool IsLinkLocal(const std::string &ipv4) { return ipv4.starts_with("169.254."); }
@@ -112,21 +80,12 @@ bool NetworkUtils::IsThisMachine(const std::string &ipv4) {
                                &NetworkInterface::ipv4);
 }
 
+// The address this machine would reach the internet from: connecting a UDP
+// socket sends nothing, it only picks the route.
 std::string NetworkUtils::GetDefaultRouteAddress() {
-#ifdef _WIN32
-  WSADATA wsaData;
+  const Socket sock(SOCK_DGRAM);
 
-  if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
-    return {};
-  }
-#endif
-
-  int sock = socket(AF_INET, SOCK_DGRAM, 0);
-
-  if (sock < 0) {
-#ifdef _WIN32
-    WSACleanup();
-#endif
+  if (!sock.IsOpen()) {
     return {};
   }
 
@@ -135,63 +94,25 @@ std::string NetworkUtils::GetDefaultRouteAddress() {
   target.sin_family = AF_INET;
   target.sin_port = htons(80);
 
-  if (inet_pton(AF_INET, "8.8.8.8", &target.sin_addr) <= 0) {
-#ifdef _WIN32
-    closesocket(sock);
-    WSACleanup();
-#else
-    close(sock);
-#endif
-    return {};
-  }
-
-  if (connect(sock, reinterpret_cast<sockaddr *>(&target), sizeof(target)) <
-      0) {
-#ifdef _WIN32
-    closesocket(sock);
-    WSACleanup();
-#else
-    close(sock);
-#endif
+  if (inet_pton(AF_INET, "8.8.8.8", &target.sin_addr) <= 0 ||
+      connect(Native(sock), reinterpret_cast<sockaddr *>(&target),
+              sizeof(target)) < 0) {
     return {};
   }
 
   sockaddr_in local{};
-
-#ifdef _WIN32
-  int length = sizeof(local);
-#else
   socklen_t length = sizeof(local);
-#endif
 
-  if (getsockname(sock, reinterpret_cast<sockaddr *>(&local), &length) < 0) {
-#ifdef _WIN32
-    closesocket(sock);
-    WSACleanup();
-#else
-    close(sock);
-#endif
+  if (getsockname(Native(sock), reinterpret_cast<sockaddr *>(&local),
+                  &length) < 0) {
     return {};
   }
 
   char buffer[INET_ADDRSTRLEN]{};
 
   if (inet_ntop(AF_INET, &local.sin_addr, buffer, sizeof(buffer)) == nullptr) {
-#ifdef _WIN32
-    closesocket(sock);
-    WSACleanup();
-#else
-    close(sock);
-#endif
     return {};
   }
-
-#ifdef _WIN32
-  closesocket(sock);
-  WSACleanup();
-#else
-  close(sock);
-#endif
 
   return buffer;
 }

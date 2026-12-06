@@ -31,23 +31,25 @@ std::optional<std::string> ReadText(const std::filesystem::path& path)
     return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 }
 
-ProgressiveReader::StreamCheck CheckFor(const std::string& streamId)
+ProgressiveReader::StreamCheck CheckFor(const std::string& streamId, const StreamOwner& owner)
 {
     return {.isCurrent = [streamId] { return StreamManager::GetInstance().FindStream(streamId).has_value(); },
-        .hasFailed = [] { return StreamManager::GetInstance().HasCurrentTranscodeFailed(); }};
+        .hasFailed = [streamId] { return StreamManager::GetInstance().HasStreamFailed(streamId); },
+        .noteActivity = [owner] { StreamActivity::NoteRequest(owner); }};
 }
 
 }  // namespace
 
 void ProgressiveStream::Serve(
-    const httplib::Request& req, httplib::Response& res, const FileRecord& fileRecord, const std::string& streamId)
+    const httplib::Request& req, httplib::Response& res, const FoundStream& stream, const std::string& streamId)
 {
+    const auto& fileRecord = stream.record;
     const double startSeconds = StartSeconds(req);
     SetDlnaHeaders(req, res, startSeconds, static_cast<double>(fileRecord.mediaInfo.durationSec));
-    StreamActivity::NoteRequest();
+    StreamActivity::NoteRequest(stream.owner);
     Log::Info(LogCategory::Stream, "{} {} from {} at {:.1f} s", req.method, req.path, req.remote_addr, startSeconds);
 
-    auto reader = std::make_shared<ProgressiveReader>(fileRecord.getStreamFolder(), startSeconds, CheckFor(streamId));
+    auto reader = std::make_shared<ProgressiveReader>(stream.folder, startSeconds, CheckFor(streamId, stream.owner));
     res.set_chunked_content_provider(std::string(mango::DlnaProtocol::kTsMimeType),
         [reader](std::size_t, httplib::DataSink& sink)
         {
@@ -106,7 +108,10 @@ ProgressiveReader::Step ProgressiveReader::Next(const std::function<bool(const c
         const auto count = static_cast<std::size_t>(m_segment.gcount());
         if (count > 0)
         {
-            StreamActivity::NoteRequest();
+            if (m_check.noteActivity)
+            {
+                m_check.noteActivity();
+            }
             return write(buffer.data(), count) ? Step::Wrote : Step::Gone;
         }
         m_segment.close();

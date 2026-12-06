@@ -1,35 +1,15 @@
 #include "SsdpSocket.hpp"
 
-#ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-
-#pragma comment(lib, "ws2_32.lib")
-#else
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/select.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#endif
-
 #include <array>
 
 #include "log/Log.hpp"
+#include "platform/SocketApi.hpp"
 
 namespace mango
 {
 
 namespace
 {
-
-#ifdef _WIN32
-using NativeSocket = SOCKET;
-#else
-using NativeSocket = int;
-#endif
-
-NativeSocket Native(std::intptr_t socket) { return static_cast<NativeSocket>(socket); }
 
 // INADDR_ANY when ip is empty or not an IPv4 address.
 in_addr ToAddress(const std::string& ip)
@@ -87,9 +67,9 @@ bool SsdpSocket::OpenForListen(const std::string& localIp)
 void SsdpSocket::AllowSharedPort()
 {
     const int on = 1;
-    setsockopt(Native(m_socket), SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&on), sizeof(on));
+    setsockopt(Native(*m_socket), SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&on), sizeof(on));
 #ifdef SO_REUSEPORT
-    setsockopt(Native(m_socket), SOL_SOCKET, SO_REUSEPORT, reinterpret_cast<const char*>(&on), sizeof(on));
+    setsockopt(Native(*m_socket), SOL_SOCKET, SO_REUSEPORT, reinterpret_cast<const char*>(&on), sizeof(on));
 #endif
 }
 
@@ -98,7 +78,7 @@ bool SsdpSocket::JoinGroup(const std::string& localIp)
     ip_mreq membership{};
     inet_pton(AF_INET, std::string(kGroupAddress).c_str(), &membership.imr_multiaddr);
     membership.imr_interface = ToAddress(localIp);
-    if (setsockopt(Native(m_socket), IPPROTO_IP, IP_ADD_MEMBERSHIP, reinterpret_cast<const char*>(&membership),
+    if (setsockopt(Native(*m_socket), IPPROTO_IP, IP_ADD_MEMBERSHIP, reinterpret_cast<const char*>(&membership),
             sizeof(membership)) != 0)
     {
         Log::Error(LogCategory::Discovery, "SSDP: failed to join the multicast group on {}",
@@ -110,25 +90,13 @@ bool SsdpSocket::JoinGroup(const std::string& localIp)
 
 bool SsdpSocket::OpenSocket()
 {
-#ifdef _WIN32
-    WSADATA data;
-    if (WSAStartup(MAKEWORD(2, 2), &data) != 0)
-    {
-        Log::Error(LogCategory::Discovery, "SSDP: failed to initialize sockets");
-        return false;
-    }
-    m_socketsStarted = true;
-    const NativeSocket sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (sock == INVALID_SOCKET)
-#else
-    const NativeSocket sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (sock < 0)
-#endif
+    m_socket.emplace(SOCK_DGRAM, IPPROTO_UDP);
+    if (!m_socket->IsOpen())
     {
         Log::Error(LogCategory::Discovery, "SSDP: failed to open a UDP socket");
+        m_socket.reset();
         return false;
     }
-    m_socket = static_cast<std::intptr_t>(sock);
     return true;
 }
 
@@ -138,7 +106,7 @@ bool SsdpSocket::BindTo(const std::string& localIp, int port)
     local.sin_family = AF_INET;
     local.sin_port = htons(static_cast<std::uint16_t>(port));
     local.sin_addr = ToAddress(localIp);
-    if (bind(Native(m_socket), reinterpret_cast<const sockaddr*>(&local), sizeof(local)) != 0)
+    if (bind(Native(*m_socket), reinterpret_cast<const sockaddr*>(&local), sizeof(local)) != 0)
     {
         Log::Error(LogCategory::Discovery, "SSDP: failed to bind to {}:{}", localIp.empty() ? "any interface" : localIp,
             port);
@@ -155,11 +123,11 @@ void SsdpSocket::SetMulticastOptions(const std::string& localIp)
     const in_addr address = ToAddress(localIp);
     if (!localIp.empty())
     {
-        setsockopt(Native(m_socket), IPPROTO_IP, IP_MULTICAST_IF, reinterpret_cast<const char*>(&address),
+        setsockopt(Native(*m_socket), IPPROTO_IP, IP_MULTICAST_IF, reinterpret_cast<const char*>(&address),
             sizeof(address));
     }
     const int ttl = 4;
-    setsockopt(Native(m_socket), IPPROTO_IP, IP_MULTICAST_TTL, reinterpret_cast<const char*>(&ttl), sizeof(ttl));
+    setsockopt(Native(*m_socket), IPPROTO_IP, IP_MULTICAST_TTL, reinterpret_cast<const char*>(&ttl), sizeof(ttl));
 }
 
 bool SsdpSocket::SendToGroup(std::string_view message)
@@ -169,7 +137,7 @@ bool SsdpSocket::SendToGroup(std::string_view message)
 
 bool SsdpSocket::SendTo(const std::string& ip, int port, std::string_view message)
 {
-    if (m_socket == -1)
+    if (!m_socket)
     {
         return false;
     }
@@ -180,7 +148,7 @@ bool SsdpSocket::SendTo(const std::string& ip, int port, std::string_view messag
     {
         return false;
     }
-    const auto sent = sendto(Native(m_socket), message.data(), static_cast<int>(message.size()), 0,
+    const auto sent = sendto(Native(*m_socket), message.data(), static_cast<int>(message.size()), 0,
         reinterpret_cast<const sockaddr*>(&to), sizeof(to));
     return sent == static_cast<decltype(sent)>(message.size());
 }
@@ -189,18 +157,18 @@ bool SsdpSocket::WaitReadable(std::chrono::milliseconds timeout) const
 {
     fd_set readSet;
     FD_ZERO(&readSet);
-    FD_SET(Native(m_socket), &readSet);
+    FD_SET(Native(*m_socket), &readSet);
 
     timeval wait{};
     wait.tv_sec = static_cast<long>(timeout.count() / 1000);
     wait.tv_usec = static_cast<long>((timeout.count() % 1000) * 1000);
     // The first argument is ignored on Windows.
-    return select(static_cast<int>(Native(m_socket)) + 1, &readSet, nullptr, nullptr, &wait) > 0;
+    return select(static_cast<int>(Native(*m_socket)) + 1, &readSet, nullptr, nullptr, &wait) > 0;
 }
 
 std::optional<SsdpDatagram> SsdpSocket::Receive(std::chrono::milliseconds timeout)
 {
-    if (m_socket == -1 || timeout.count() <= 0 || !WaitReadable(timeout))
+    if (!m_socket || timeout.count() <= 0 || !WaitReadable(timeout))
     {
         return std::nullopt;
     }
@@ -208,7 +176,7 @@ std::optional<SsdpDatagram> SsdpSocket::Receive(std::chrono::milliseconds timeou
     std::array<char, 2048> buffer{};
     sockaddr_in from{};
     socklen_t fromLength = sizeof(from);
-    const auto received = recvfrom(Native(m_socket), buffer.data(), static_cast<int>(buffer.size()), 0,
+    const auto received = recvfrom(Native(*m_socket), buffer.data(), static_cast<int>(buffer.size()), 0,
         reinterpret_cast<sockaddr*>(&from), &fromLength);
     if (received <= 0)
     {
@@ -219,24 +187,6 @@ std::optional<SsdpDatagram> SsdpSocket::Receive(std::chrono::milliseconds timeou
         .fromPort = ntohs(from.sin_port)};
 }
 
-void SsdpSocket::Close()
-{
-    if (m_socket != -1)
-    {
-#ifdef _WIN32
-        closesocket(Native(m_socket));
-#else
-        close(Native(m_socket));
-#endif
-        m_socket = -1;
-    }
-#ifdef _WIN32
-    if (m_socketsStarted)
-    {
-        WSACleanup();
-    }
-#endif
-    m_socketsStarted = false;
-}
+void SsdpSocket::Close() { m_socket.reset(); }
 
 }  // namespace mango

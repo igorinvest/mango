@@ -1,4 +1,4 @@
-// SessionCore's pushing half (see docs/scope/peer-push-scope.md): on A,
+// SessionCore's pushing half: on A,
 // a paired Mango's devices in the device list, played on by asking that
 // Mango; on B, a paired Mango's push run as this side's own Play.
 

@@ -7,12 +7,14 @@
 
 void ShutdownCoordinator::StopActiveStream()
 {
-    // Written before StopCurrentStream deletes the folder - and the log
-    // with it. Debug builds still show it on stderr.
+    // Written before the streams stop and their logs close. Debug builds
+    // still show it on stderr.
     Log::Info(LogCategory::Engine, "quitting");
     Log::Flush();
 
     Library::GetInstance().StopScanning();
-    StreamManager::GetInstance().StopCurrentStream();
+    StreamManager::GetInstance().StopAllStreams();
+    // Waited for: the clean-up thread stops with the process.
+    StreamManager::GetInstance().CleanUpFolders();
     PlaybackHistory::GetInstance().Flush();
 }

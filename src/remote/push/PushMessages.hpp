@@ -9,8 +9,7 @@
 
 #include "../RemoteState.hpp"
 
-// The messages of pushing playback to a paired Mango (see
-// docs/scope/peer-push-scope.md, section 2), on the data channel next to
+// The messages of pushing playback to a paired Mango, on the data channel next to
 // the control messages. Only along the pairing: A (the library) sends
 // requests and controls to its clients, B (the client) sends its targets,
 // results and status to its source. Read ignoring unknown keys; every key

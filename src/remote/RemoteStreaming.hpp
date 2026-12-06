@@ -31,8 +31,7 @@ struct RemoteOptions
     // "remoteDeviceName" in settings.json. Off: starts disabled, named after the host.
     bool useSettings = true;
 
-    // Pairing and connecting on the local network (see
-    // docs/scope/local-pairing-scope.md). Off: the service only.
+    // Pairing and connecting on the local network. Off: the service only.
     bool localNetwork = true;
     // Where local signaling listens; empty: this machine's LAN address.
     std::string localBindAddress;
@@ -41,15 +40,13 @@ struct RemoteOptions
     std::function<std::unique_ptr<remote::LocalBrowser>()> makeLocalBrowser;
 };
 
-// Remote streaming between two Mango apps (see
-// docs/scope/hybrid_streaming_architecture.md): this device's identity,
+// Remote streaming between two Mango apps: this device's identity,
 // pairing through the signaling service, an encrypted WebRTC data channel
 // to each paired device opened with the hello handshake, and over it HTTP
 // forwarding, the sources' libraries and remote playback. Owned by Engine
 // (Engine::GetRemote).
 //
-// Each device has two independent sides (see
-// docs/scope/two-way-remote-scope.md): as a host, its clients play its
+// Each device has two independent sides: as a host, its clients play its
 // library; as a client, it plays its sources' libraries. Two devices can
 // be each other's client and source at once, with a link per direction.
 //
@@ -146,7 +143,7 @@ class RemoteStreaming
     // connects; it stays listed while its link is down. Any thread.
     [[nodiscard]] std::string GetLibraryEntriesJson() const;
 
-    // ---- Pairing on the local network (see docs/scope/local-pairing-scope.md)
+    // ---- Pairing on the local network
 
     // While the Nearby devices list is on screen: this device names itself
     // to the Mangos on the network and takes their pairing requests, while
@@ -162,7 +159,7 @@ class RemoteStreaming
     // Pair (true) or Cancel (false) on the code sheet, on either side.
     void ConfirmNearbyPairing(bool accept);
 
-    // ---- Pushing (see docs/scope/peer-push-scope.md)
+    // ---- Pushing
 
     // Lets the source play videos on this device's TVs and player ("Allow
     // <source> to play on this device"). Saved with it; off by default.

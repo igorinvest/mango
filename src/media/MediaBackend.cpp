@@ -2,7 +2,11 @@
 
 #include <mutex>
 
+#if MANGO_NO_CONVERSION
+#include "NoMediaBackend.hpp"
+#else
 #include "ffmpeg/FfmpegBackend.hpp"
+#endif
 
 namespace
 {
@@ -15,7 +19,11 @@ MediaBackend& MediaBackends::Get()
     std::lock_guard lock(backendMutex);
     if (!backend)
     {
+#if MANGO_NO_CONVERSION
+        backend = std::make_unique<NoMediaBackend>();
+#else
         backend = std::make_unique<FfmpegBackend>();
+#endif
     }
     return *backend;
 }

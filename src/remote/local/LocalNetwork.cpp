@@ -3,6 +3,7 @@
 #include <format>
 
 #include "../../log/Log.hpp"
+#include "../../platform/Platform.hpp"
 #include "../../server/NetworkUtils.hpp"
 #include "../signaling/SignalingMessages.hpp"
 #include "LocalMessages.hpp"
@@ -50,13 +51,15 @@ LocalNetwork::~LocalNetwork() { Stop(); }
 
 std::string LocalNetwork::ThisKind()
 {
-#if defined(__APPLE__)
-    return "mac";
-#elif defined(_WIN32)
-    return "pc";
-#else
+    switch (ThisPlatform())
+    {
+        case Platform::AppleTv: return "tv";
+        case Platform::Iphone: return "phone";
+        case Platform::Mac: return "mac";
+        case Platform::Windows: return "pc";
+        case Platform::Linux: return "linux";
+    }
     return "linux";
-#endif
 }
 
 // ---- Running ------------------------------------------------------------------

@@ -20,6 +20,7 @@ class EngineSessionBackend final : public SessionBackend
     std::vector<LibraryFolderEntry> GetLibraryFolders() override;
     LibraryScanInfo GetScanStatus() override;
     TranscodeStatus GetTranscodeStatus() override;
+    TranscodeStatus GetPeerTranscodeStatus(const ReceiverDevice& device) override;
     double SecondsSinceLastStreamRequest() override;
     void SelectFile() override;
     void SelectFolder() override;
@@ -34,6 +35,7 @@ class EngineSessionBackend final : public SessionBackend
     void SetEncodingPreset(const std::string& preset) override;
     void SetAutoplayNextInFolder(bool enabled) override;
     void SetListenOnlyWhileStreaming(bool enabled) override;
+    void SetOneStreamAtATime(bool enabled) override;
     void SetDlnaServerEnabled(bool enabled) override;
     void SetDeviceKindEnabled(const std::string& kind, bool enabled) override;
     void SetLogDebug(bool enabled) override;
@@ -48,7 +50,7 @@ class EngineSessionBackend final : public SessionBackend
     bool MediaToolsMissing() override;
 
     StreamInitiation InitiateStream(const std::string& fastHash, const TrackRequest& tracks, PlaylistType playlist,
-        const std::string& deviceKey) override;
+        const std::string& deviceKey, const StreamDevice& device) override;
     int StreamStartDelayMs() override;
     bool IsStreamStartReady() override;
     void ReportPlaybackProgress(

@@ -9,8 +9,7 @@
 namespace mango::remote
 {
 
-// What a Mango announces about itself as _mango._tcp (see
-// docs/scope/local-pairing-scope.md, section 1). name is set only while
+// What a Mango announces about itself as _mango._tcp. name is set only while
 // "Nearby devices" is open on some device (pairingOpen on this one or one
 // it sees), so a café's network doesn't learn "Igor's MacBook".
 struct LocalAnnouncement
@@ -23,7 +22,7 @@ struct LocalAnnouncement
     // "source" (it shares a library), "client", "tv", or several joined by
     // ",".
     std::string role;
-    // "mac", "pc", "linux" or "tv".
+    // "mac", "pc", "linux", "phone" or "tv".
     std::string kind;
     std::string name;
     bool pairingOpen = false;

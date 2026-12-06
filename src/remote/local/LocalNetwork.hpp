@@ -21,8 +21,8 @@
 namespace mango::remote
 {
 
-// Remote streaming on the local network, without the signaling service
-// (see docs/scope/local-pairing-scope.md): announces this Mango as
+// Remote streaming on the local network, without the signaling service:
+// announces this Mango as
 // _mango._tcp, browses for the others, runs local signaling, carries
 // signals to the peers seen here, and pairs with a nearby Mango by a code
 // both screens show. It meets the rest of remote streaming in two places
@@ -99,7 +99,7 @@ class LocalNetwork
     [[nodiscard]] std::vector<RemoteNearbyDevice> Devices() const;
     [[nodiscard]] RemoteLanPairingState PairingState() const;
 
-    // "mac", "pc" or "linux": this build's.
+    // This build's: "mac", "pc", "linux", "phone" (iPhone) or "tv" (Apple TV).
     [[nodiscard]] static std::string ThisKind();
 
    private:

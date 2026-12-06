@@ -6,6 +6,7 @@
 #include <glaze/glaze.hpp>
 
 #include "log/Log.hpp"
+#include "platform/Platform.hpp"
 
 namespace mango
 {
@@ -174,7 +175,7 @@ void SessionCore::RefreshServer()
 void SessionCore::RefreshTranscode()
 {
     const auto previousPercent = m_transcode.percent;
-    m_transcode = m_backend->GetTranscodeStatus();
+    m_transcode = SelectedTranscode();
 
     // Moving, not merely below 100: a conversion whose ffmpeg died stays
     // short of 100 and must not keep the computer awake forever.
@@ -183,6 +184,16 @@ void SessionCore::RefreshTranscode()
         m_sleep.Note(SleepActivity::Clock::now());
     }
     PublishTranscode();
+}
+
+// What converts for the selected device: a paired Mango's device shows the
+// stream that Mango runs on this computer for it; any other device, the
+// app's own.
+TranscodeStatus SessionCore::SelectedTranscode()
+{
+    const auto device = SelectedDevice();
+    return device && device->start == ReceiverStart::AskPeer ? m_backend->GetPeerTranscodeStatus(*device)
+                                                             : m_backend->GetTranscodeStatus();
 }
 
 void SessionCore::RefreshSleep()
@@ -327,6 +338,12 @@ void SessionCore::SetAutoplayNextInFolder(bool enabled)
     // Applies from the next video's end; a countdown already running is
     // left alone — Cancel is right there.
     m_backend->SetAutoplayNextInFolder(enabled);
+    RefreshSettings();
+}
+
+void SessionCore::SetOneStreamAtATime(bool enabled)
+{
+    m_backend->SetOneStreamAtATime(enabled);
     RefreshSettings();
 }
 
@@ -512,6 +529,7 @@ void SessionCore::ApplySelection(const std::string& receiverId)
     m_tracker.SetDevice(SelectedDevice());
     PublishDevices();
     PublishNowPlaying();
+    RefreshTranscode();
 }
 
 // The scanned devices, then the app's own player, then the paired Mangos'
@@ -591,11 +609,7 @@ std::string SessionCore::LocalDeviceKey() const
     {
         return {};
     }
-#if defined(_WIN32)
-    return "local:windows";
-#else
-    return "local:linux";
-#endif
+    return ThisPlatform() == Platform::Windows ? "local:windows" : "local:linux";
 }
 
 // ---- Lookups ---------------------------------------------------------------

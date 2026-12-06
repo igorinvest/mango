@@ -23,8 +23,7 @@ namespace mango::remote
 // library on their TVs ("my clients", remote/clients.json). Opens invites,
 // answers the clients' offers, and serves their requests through
 // RemoteSource and one ForwardingAdapter per link. Shares nothing with
-// RemoteClientModule but the identity and the signaling socket (see
-// docs/scope/two-way-remote-scope.md).
+// RemoteClientModule but the identity and the signaling socket.
 //
 // Lives on the remote thread, except SetHost. RemoteSource lives as long
 // as this, so the engine can set the host before Start.
@@ -73,8 +72,7 @@ class RemoteHostModule final : public SignalingModule
     // one paired with an invite.
     void AddPaired(PairedPeer peer);
 
-    // Pushing this library's videos to clients' devices (see
-    // docs/scope/peer-push-scope.md). Any thread.
+    // Pushing this library's videos to clients' devices. Any thread.
     [[nodiscard]] PeerTargets& Targets() { return m_targets; }
     [[nodiscard]] PushSender& Push() { return m_push; }
 

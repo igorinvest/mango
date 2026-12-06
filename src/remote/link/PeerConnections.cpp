@@ -379,7 +379,7 @@ void PeerConnections::OnLinkFinished(const std::string& peerId, PeerLink::State 
 
     // A dropped link (Closed) raises no notice: it's retried, and the
     // apps show the source's state in their Libraries list and Now Playing
-    // bar (see library-list-sidebar-scope.md, section 6).
+    // bar.
     if (state == PeerLink::State::Failed)
     {
         NoteFailure(peerId, retry);

@@ -81,9 +81,9 @@ class PlaybackHistory
     // receiver that never gets there still records where it really is.
     void BeginSession(const std::string& fastHash, double startPositionSeconds);
 
-    // The user moved playback themselves — whatever is reported next is
-    // real, even if it's before the pending resume point.
-    void ClearPendingResume();
+    // The user moved fastHash's playback themselves — whatever is reported
+    // next is real, even if it's before the pending resume point.
+    void ClearPendingResume(const std::string& fastHash);
 
     // Forgets fastHash's history — for a file evicted from the library.
     void Remove(const std::string& fastHash);
@@ -105,7 +105,6 @@ class PlaybackHistory
 
     struct PendingResume
     {
-        std::string fastHash;
         double startPositionSeconds = 0.0;
         std::chrono::steady_clock::time_point deadline;
     };
@@ -120,7 +119,9 @@ class PlaybackHistory
 
     mutable std::mutex m_mutex;
     std::unordered_map<std::string, PlaybackRecord> m_records;
-    std::optional<PendingResume> m_pendingResume;
+    // By fastHash: streams of several owners play at once (see
+    // StreamOwner).
+    std::unordered_map<std::string, PendingResume> m_pendingResumes;
     bool m_dirty = false;
     std::chrono::steady_clock::time_point m_lastPersist;
     ChangeListener m_changes;

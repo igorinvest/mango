@@ -15,8 +15,7 @@
 namespace mango
 {
 
-// Mango as a DLNA media server that TVs browse (browse mode, see
-// docs/scope/dlna-scope.md, Part 2). Runs while "dlnaServerEnabled" is on:
+// Mango as a DLNA media server that TVs browse (browse mode). Runs while "dlnaServerEnabled" is on:
 // announces itself over SSDP and answers /dlna/ on the HTTP server. The
 // engine starts and stops it and keeps the port open meanwhile.
 class DlnaMediaServer
@@ -27,9 +26,10 @@ class DlnaMediaServer
     // The session's library (sections and entries), read per browse.
     using LibrarySource = std::function<LibraryState()>;
 
-    // Starts (or reuses) a local video's Progressive stream: its stream ID,
-    // or nullopt when none could be started.
-    using StreamStarter = std::function<std::optional<std::string>(const std::string& fastHash)>;
+    // Starts (or reuses) a local video's Progressive stream for the TV at
+    // clientIp: its stream ID, or nullopt when none could be started.
+    using StreamStarter =
+        std::function<std::optional<std::string>(const std::string& fastHash, const std::string& clientIp)>;
 
     DlnaMediaServer(BaseUrlSource baseUrl, LibrarySource library);
 

@@ -25,7 +25,9 @@
 // once ffmpeg finishes successfully — the receiver fetches every declared
 // track once at LOAD, so a half-written file must never look extracted.
 //
-// At most one extraction runs at a time, server-wide.
+// Every call names the stream folder the .vtt files go into (see
+// StreamFolders). At most one extraction runs per folder; streams of
+// different owners (see StreamOwner) extract side by side.
 //
 // External subtitle files (see ExternalSubtitleFinder) take a separate path:
 // one small ffmpeg run per file, on demand, that never touches the video. A
@@ -38,18 +40,19 @@ class SubtitleExtractor
     // Blocks until every text track of fileRecord is extracted, external
     // files included. Joins an already-running extraction of the same file
     // rather than starting a second one.
-    static void ExtractAll(const FileRecord& fileRecord);
+    static void ExtractAll(const FileRecord& fileRecord, const std::filesystem::path& streamFolder);
 
     // Same as ExtractAll, but returns immediately. Built-in tracks only:
     // external files convert in well under a second, so they're converted
     // when first asked for (see WaitUntilExtracted).
-    static void ExtractAllInBackground(const FileRecord& fileRecord);
+    static void ExtractAllInBackground(const FileRecord& fileRecord, const std::filesystem::path& streamFolder);
 
-    // Stops an in-flight extraction, discarding its partial output — call
-    // before deleting the stream folder it's writing into.
-    static void Cancel();
+    // Stops an in-flight extraction into streamFolder, discarding its
+    // partial output — call before deleting or cleaning that folder. One
+    // into another folder keeps running.
+    static void Cancel(const std::filesystem::path& streamFolder);
 
-    [[nodiscard]] static bool IsExtracted(const FileRecord& fileRecord, int subtitleTrackIndex);
+    [[nodiscard]] static bool IsExtracted(const std::filesystem::path& streamFolder, int subtitleTrackIndex);
 
     // Whether subtitleTrackIndex is one of fileRecord's text tracks — the
     // ones ExtractAll produces a .vtt for — or an external subtitle file
@@ -59,7 +62,8 @@ class SubtitleExtractor
     // Blocks until subtitleTrackIndex's .vtt is on disk, extracting every
     // missing track first if needed. False when it never will be: not a
     // text track, ffmpeg failed, or the extraction was cancelled.
-    static bool WaitUntilExtracted(const FileRecord& fileRecord, int subtitleTrackIndex);
+    static bool WaitUntilExtracted(
+        const FileRecord& fileRecord, const std::filesystem::path& streamFolder, int subtitleTrackIndex);
 
     // Bitmap subtitles (PGS, DVD, DVB) can't be turned into WebVTT - so
     // they're never offered as a choice (see Engine::GetLibraryEntriesJson,
@@ -69,13 +73,14 @@ class SubtitleExtractor
 
    private:
     // The built-in half of ExtractAll.
-    static void ExtractBuiltInTracks(const FileRecord& fileRecord);
+    static void ExtractBuiltInTracks(const FileRecord& fileRecord, const std::filesystem::path& streamFolder);
 
-    static void ExtractExternalTracks(const FileRecord& fileRecord);
+    static void ExtractExternalTracks(const FileRecord& fileRecord, const std::filesystem::path& streamFolder);
 
     // Converts one external subtitle file into its .vtt, synchronously.
     // Conversions run one at a time; Cancel() stops the running one.
-    static bool ConvertExternal(const FileRecord& fileRecord, const ExternalSubtitle& subtitle);
+    static bool ConvertExternal(
+        const FileRecord& fileRecord, const std::filesystem::path& streamFolder, const ExternalSubtitle& subtitle);
 
     // Converts inputPath into tempPath and waits for it. completed is false
     // when it failed, cancelled true when Cancel() stopped it.
@@ -84,10 +89,10 @@ class SubtitleExtractor
         bool completed = false;
         bool cancelled = false;
     };
-    static ExternalRunResult RunExternalConversion(
-        const std::filesystem::path& inputPath, const std::filesystem::path& tempPath);
+    static ExternalRunResult RunExternalConversion(const std::filesystem::path& inputPath,
+        const std::filesystem::path& tempPath, const std::filesystem::path& streamFolder);
 
-    static void CancelExternal();
+    static void CancelExternal(const std::filesystem::path& streamFolder);
 
     [[nodiscard]] static bool IsBroken(const ExternalSubtitle& subtitle);
     static void MarkBroken(const ExternalSubtitle& subtitle);
@@ -96,11 +101,12 @@ class SubtitleExtractor
 
     // Returns true when an extraction of fileRecord is running afterwards,
     // false when there was nothing left to extract (or ffmpeg can't start).
-    static bool EnsureExtractionRunning(const FileRecord& fileRecord);
+    static bool EnsureExtractionRunning(const FileRecord& fileRecord, const std::filesystem::path& streamFolder);
 
-    static void CancelLocked();
+    static void CancelLocked(const std::filesystem::path& streamFolder);
 
-    [[nodiscard]] static std::vector<SubtitleTrack> MissingTextTracks(const FileRecord& fileRecord);
+    [[nodiscard]] static std::vector<SubtitleTrack> MissingTextTracks(
+        const FileRecord& fileRecord, const std::filesystem::path& streamFolder);
 
     static void PublishOutputs(const std::filesystem::path& streamFolder,
         const std::vector<int>& trackIndices, bool completedSuccessfully);

@@ -25,8 +25,7 @@ namespace mango::remote
 // RemoteStreaming's insides: this device's identity, the one signaling
 // socket and its router, and the two modules that don't share anything
 // else: the host (clients play this device's library) and the client (this
-// device plays its sources' libraries). See
-// docs/scope/two-way-remote-scope.md.
+// device plays its sources' libraries).
 //
 // Everything but the snapshot, the handler and the "Streaming" methods
 // lives on m_thread; the public methods post there. The modules live as
@@ -95,7 +94,7 @@ class RemoteCore
     }
     [[nodiscard]] RemotePlayback& Playback() { return m_client.Playback(); }
 
-    // Pushing (see docs/scope/peer-push-scope.md). Host: the clients'
+    // Pushing. Host: the clients'
     // devices and the requests to them. Client: this device's session,
     // which plays what a source pushes (before Start).
     [[nodiscard]] PeerTargets& Targets() { return m_host.Targets(); }

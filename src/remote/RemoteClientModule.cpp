@@ -71,7 +71,7 @@ RemotePlayback::Callbacks RemoteClientModule::PlaybackCallbacks()
             Notice("settingsNotApplied", peerId, "", items);
         },
         // So the next card shows the tracks and resume point the play left
-        // on the peer (see docs/scope/track-selection-scope.md, section 5).
+        // on the peer.
         .onEnded = [this](const std::string& peerId) {
             Log::Info(LogCategory::Remote, "refetching {}'s library after the stream", peerId.substr(0, 8));
             RefreshLibrary(peerId);

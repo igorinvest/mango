@@ -10,6 +10,7 @@
 
 #include "HlsSegmentList.hpp"
 #include "httplib.h"
+#include "../pipeline/stream/StreamManager.hpp"
 
 class FileRecord;
 
@@ -17,13 +18,12 @@ class FileRecord;
 // segments ffmpeg writes, joined into one chunked response as they're
 // finished. Starts at the segment that contains ?start=<seconds> or the
 // TV's TimeSeekRange.dlna.org, and waits for segments not converted yet.
-// See docs/scope/dlna-push-scope.md.
 class ProgressiveStream
 {
    public:
     // Answers GET and HEAD (httplib sends HEAD here without the body).
     static void Serve(
-        const httplib::Request& req, httplib::Response& res, const FileRecord& fileRecord, const std::string& streamId);
+        const httplib::Request& req, httplib::Response& res, const FoundStream& stream, const std::string& streamId);
 
    private:
     // Where the response starts, from ?start= or the TimeSeekRange header.
@@ -53,6 +53,8 @@ class ProgressiveReader
     {
         std::function<bool()> isCurrent;
         std::function<bool()> hasFailed;
+        // A chunk was served (see StreamActivity).
+        std::function<void()> noteActivity;
     };
 
     ProgressiveReader(std::filesystem::path folder, double startSeconds, StreamCheck check);

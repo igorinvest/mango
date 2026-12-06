@@ -9,8 +9,7 @@
 #include "../../file/Serialization.hpp"  // VideoCodecConfig, AudioCodecConfig
 #include "../../pipeline/stream/profiles/StreamProfile.hpp"
 
-// The first message each side sends when the data channel opens (see
-// "Version compatibility" in docs/scope/hybrid_streaming_architecture.md).
+// The first message each side sends when the data channel opens.
 // Every key is spelled out in glz::meta at the end of this file: fields are
 // only ever added, never renamed.
 namespace mango::remote

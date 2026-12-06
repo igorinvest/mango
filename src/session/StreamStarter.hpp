@@ -29,8 +29,7 @@ struct StreamRequest
 {
     LibraryEntry entry;
 
-    // Only the tracks the user chose; the engine picks the rest (see
-    // docs/scope/track-selection-scope.md, section 3). SubtitleInPlace
+    // Only the tracks the user chose; the engine picks the rest. SubtitleInPlace
     // always carries a subtitle.
     TrackRequest tracks;
     StartIntent intent = StartIntent::FreshPlay;
@@ -50,6 +49,9 @@ struct StreamRequest
 
     // The app's own player gets it, rather than a device.
     bool forLocalPlayer = false;
+
+    // Where it plays, for the stream's folder (see StreamFolders).
+    StreamDevice device;
 };
 
 struct StreamStarterCallbacks

@@ -17,7 +17,7 @@
 namespace mango::remote
 {
 
-// B's side of a push (see docs/scope/peer-push-scope.md): tells each of
+// B's side of a push: tells each of
 // its sources what it may play on (ReceiverTargets), takes their
 // castRequest, castControl and castSetSubtitle, runs B's own Play through
 // the session (PushPlayer), and sends castStatus back. Only messages from

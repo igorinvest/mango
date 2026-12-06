@@ -2,8 +2,7 @@
 // responder on port 5353 that answers queries for _mango._tcp (next to
 // Avahi when it runs: both sockets share the port), and a browser that asks
 // every few seconds from its own port and keeps what answers. Avahi's own
-// D-Bus API, where it runs, is a later step (see
-// docs/scope/local-pairing-scope.md, section 1).
+// D-Bus API, where it runs, is a later step.
 
 #include <arpa/inet.h>
 #include <netinet/in.h>

@@ -5,8 +5,7 @@
 #include <string_view>
 
 // The pieces of pairing on the local network that need no network: a
-// commitment and a code both screens show (see
-// docs/scope/local-pairing-scope.md, section 3). The picking side commits
+// commitment and a code both screens show. The picking side commits
 // to its nonce and key before it sees the other side's, so a device in the
 // middle can't choose keys that make both codes match. The existing link
 // pairing (PairingProof) is unchanged.

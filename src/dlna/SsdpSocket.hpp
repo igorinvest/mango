@@ -6,6 +6,8 @@
 #include <string>
 #include <string_view>
 
+#include "platform/Socket.hpp"
+
 namespace mango
 {
 
@@ -57,9 +59,8 @@ class SsdpSocket
     void SetMulticastOptions(const std::string& localIp);
     [[nodiscard]] bool WaitReadable(std::chrono::milliseconds timeout) const;
 
-    // SOCKET on Windows, an fd elsewhere; -1 when closed.
-    std::intptr_t m_socket = -1;
-    bool m_socketsStarted = false;
+    // nullopt when closed.
+    std::optional<Socket> m_socket;
 };
 
 }  // namespace mango

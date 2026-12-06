@@ -49,8 +49,11 @@ std::unique_ptr<FFmpegProcess> FFmpegProcess::Start(const FFmpegInstall& install
     LogStart(install.ffmpeg, arguments, workingDirectory);
 
     auto process = ChildProcess::Start(install.ffmpeg, arguments, options,
-        [onExit = std::move(onExit)](bool completedSuccessfully)
+        [onExit = std::move(onExit), stream = Log::CurrentStream()](bool completedSuccessfully)
         {
+            // The exit comes on the process's own thread: into the log of
+            // the stream that started it.
+            const Log::StreamScope scope(stream);
             Log::Format(completedSuccessfully ? LogLevel::Info : LogLevel::Warning, LogCategory::Transcode,
                 "ffmpeg exited {}", completedSuccessfully ? "successfully" : "with an error");
 

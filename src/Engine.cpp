@@ -18,6 +18,7 @@
 #include "configuration/AutoplaySetting.hpp"
 #include "configuration/EncodingPreset.hpp"
 #include "configuration/ListenModeSetting.hpp"
+#include "configuration/OneStreamSetting.hpp"
 #include "configuration/DlnaServerSetting.hpp"
 #include "dlna/server/DlnaMediaServer.hpp"
 #include "configuration/Languages.hpp"
@@ -97,30 +98,46 @@ std::string ToString(ChromecastPlaybackState state)
 // duration is the real one, and the whole file can be seeked into.
 std::optional<double> FinishedConversionDuration(const ChromecastPlaybackStatus& status)
 {
-    auto& manager = StreamManager::GetInstance();
-    if (!status.isFromThisServer || !manager.IsCurrentTranscodeCompleted())
+    if (!status.isFromThisServer)
     {
         return std::nullopt;
     }
 
     const auto streamId = StreamId::FromStreamUrl(status.contentUrl);
-    const auto record = streamId ? manager.FindStream(*streamId) : std::nullopt;
-    if (!record || record->mediaInfo.durationSec <= 0)
+    const auto record = streamId ? StreamManager::GetInstance().FindStream(*streamId) : std::nullopt;
+    if (!record || !record->completed || record->failed || record->record.mediaInfo.durationSec <= 0)
     {
         return std::nullopt;
     }
 
-    return static_cast<double>(record->mediaInfo.durationSec);
+    return static_cast<double>(record->record.mediaInfo.durationSec);
 }
 
-// The fastHash of the file behind a ".../stream/<streamId>/<file>" content
-// URL this server handed to the TV, while that stream is still the current
-// one; empty for anything else.
-std::string StreamFastHash(const ChromecastPlaybackStatus& status)
+// The app's stream behind a ".../stream/<streamId>/<file>" content URL this
+// server handed out, while it's still running.
+std::optional<StreamInfo> AppStreamOf(const ChromecastPlaybackStatus& status)
 {
     const auto streamId = status.isFromThisServer ? StreamId::FromStreamUrl(status.contentUrl) : std::nullopt;
-    const auto record = streamId ? StreamManager::GetInstance().FindStream(*streamId) : std::nullopt;
-    return record ? record->fastHash : std::string();
+    const auto stream = streamId ? StreamManager::GetInstance().FindStream(*streamId) : std::nullopt;
+    return stream && stream->owner == StreamOwner::App() ? stream : std::nullopt;
+}
+
+// Whether the TV plays a stream of this server that isn't the app's: a
+// paired Mango casting this library to the same TV. Someone else's
+// playback, like another server's.
+bool PlaysAnotherOwnersStream(const ChromecastPlaybackStatus& status)
+{
+    const auto streamId = status.isFromThisServer ? StreamId::FromStreamUrl(status.contentUrl) : std::nullopt;
+    const auto stream = streamId ? StreamManager::GetInstance().FindStream(*streamId) : std::nullopt;
+    return stream && stream->owner != StreamOwner::App();
+}
+
+// The fastHash of the file behind the app's stream on the TV; empty for
+// anything else.
+std::string StreamFastHash(const ChromecastPlaybackStatus& status)
+{
+    const auto stream = AppStreamOf(status);
+    return stream ? stream->record.fastHash : std::string();
 }
 
 std::string ToString(ChromecastCommandResult result)
@@ -161,17 +178,17 @@ std::string DescribeRequested(std::optional<int> index, bool subtitle)
 namespace
 {
 
-// kind as the apps get it, after telling session when it ends the current
+// kind as the apps get it, after telling session when it ends the app's
 // stream.
 std::string NoteIfEnded(StreamingSession& session, const std::string& fastHash, PlaybackEndKind kind)
 {
-    // Only the current stream's end ends the session: an older file's
-    // late verdict says nothing about what plays now.
-    const auto current = StreamManager::GetInstance().GetCurrentFileRecord();
+    // Only the app's stream's end ends its session: an older file's late
+    // verdict says nothing about what plays now.
+    const auto current = StreamManager::GetInstance().GetStream(StreamOwner::App());
     const bool ended = kind == PlaybackEndKind::Finished || kind == PlaybackEndKind::Stopped;
-    if (ended && current && current->fastHash == fastHash)
+    if (ended && current && current->record.fastHash == fastHash)
     {
-        session.NotePlaybackEnded();
+        session.NotePlaybackEnded(StreamOwner::App());
     }
     return PlaybackEndDetector::ToString(kind);
 }
@@ -184,7 +201,7 @@ void NoteSessionActivity(StreamingSession& session, const CastPlaybackStatus& st
     const bool active = status.state == "Playing" || status.state == "Paused" || status.state == "Buffering";
     if (active && !status.fastHash.empty())
     {
-        session.NoteStillPlaying();
+        session.NoteStillPlaying(StreamOwner::App());
     }
 }
 
@@ -256,14 +273,27 @@ namespace
 {
 
 // A video a TV browsing Mango asked for: the default tracks, the DLNA
-// profile. Its stream ID, or nullopt.
-std::optional<std::string> StartDlnaStream(const Engine& engine, const std::string& fastHash)
+// profile, as the TV's own stream (see StreamOwner), next to the app's. Its
+// stream ID, or nullopt.
+std::optional<std::string> StartDlnaStream(StreamingSession& session, const std::string& fastHash, const std::string& clientIp)
 {
-    constexpr glz::opts lenient{.error_on_unknown_keys = false};
-    StreamInitiation started;
-    if (glz::read<lenient>(started, engine.InitiateStreamJson(fastHash, {}, PlaylistType::Progressive, {})) ||
-        !started.success)
+    Log::Info(LogCategory::Stream, "DLNA TV {} plays {}", clientIp, fastHash);
+    const auto owner = StreamOwner::Dlna(clientIp);
+    const auto serverUrl = session.Open(owner);
+    if (!serverUrl)
     {
+        return std::nullopt;
+    }
+
+    StreamInitiation started;
+    started.serverUrl = *serverUrl;
+    const StreamDevice device{.kind = "dlnaBrowse", .id = clientIp, .name = ""};
+    EngineStreams::Start(
+        started, owner, fastHash, {}, StreamTargets::Resolve(PlaylistType::Progressive, {}), device);
+    if (!started.success)
+    {
+        Log::Error(LogCategory::Stream, "no DLNA stream started for {}: {}", fastHash, started.error);
+        session.NotePlaybackEnded(owner);
         return std::nullopt;
     }
     return started.streamId;
@@ -284,8 +314,40 @@ void ApplyDlnaServer(StreamingSession& session, DlnaMediaServer& server, bool on
 
 }  // namespace
 
-Engine::Engine() : impl(std::make_unique<Impl>())
+std::unique_ptr<Engine::Impl> Engine::MakeImpl(const EngineOptions& options)
 {
+    // Before anything reads the data folder: Impl's members load their files.
+    if (!options.dataFolder.empty())
+    {
+        File::SetApplicationDataPath(File::FromUtf8(options.dataFolder));
+    }
+
+    // Only what's given: the register is shared by every engine of the
+    // process.
+    auto& callbacks = CallbackRegister::GetInstance();
+    if (options.openFile)
+    {
+        callbacks.SetOpenFileHandler(options.openFile);
+    }
+    if (options.openFolder)
+    {
+        callbacks.SetOpenFolderHandler(options.openFolder);
+    }
+    if (options.secretStore.IsSet())
+    {
+        callbacks.SetSecretStoreHandlers(options.secretStore);
+    }
+
+    return std::make_unique<Impl>();
+}
+
+Engine::Engine(EngineOptions options) : impl(MakeImpl(options))
+{
+    if (!options.appVersion.empty())
+    {
+        ApplyAppVersion(options.appVersion);
+    }
+
     ConnectLibraryToHistory();
 
     impl->appSession = std::make_unique<Session>(std::make_unique<EngineSessionBackend>(*this));
@@ -297,7 +359,8 @@ Engine::Engine() : impl(std::make_unique<Impl>())
         [handler](const httplib::Request& req, httplib::Response& res) { handler.Handle(req, res); });
     impl->session.SetDlnaHandler([&server = impl->dlnaServer](const httplib::Request& req, httplib::Response& res)
         { server.Handle(req, res); });
-    impl->dlnaServer.SetStreamStarter([this](const std::string& fastHash) { return StartDlnaStream(*this, fastHash); });
+    impl->dlnaServer.SetStreamStarter([this](const std::string& fastHash, const std::string& clientIp)
+        { return StartDlnaStream(impl->session, fastHash, clientIp); });
 }
 
 Engine::~Engine()
@@ -342,7 +405,7 @@ void Engine::Start()
     impl->session.Enable(ListenModeSetting::GetListenOnlyWhileStreaming());
     ApplyDlnaServer(impl->session, impl->dlnaServer, DlnaServerSetting::Get());
     impl->appSession->Start();
-    impl->remote.Core().SetHost(std::make_shared<EngineRemoteHost>(*this, impl->session, impl->conversion));
+    impl->remote.Core().SetHost(std::make_shared<EngineRemoteHost>(*this, impl->session));
     impl->pushPlayer = std::make_shared<EnginePushPlayer>(*impl->appSession);
     impl->remote.Core().SetPushPlayer(impl->pushPlayer);
     impl->remote.Start();
@@ -363,20 +426,6 @@ void Engine::Stop()
 
 ServerStatus Engine::GetStatus() const { return impl->session.GetStatus(); }
 
-void Engine::SetOpenFileHandler(CallbackRegister::OpenFileHandler handler)
-{
-    CallbackRegister::GetInstance().SetOpenFileHandler(std::move(handler));
-}
-
-void Engine::SetOpenFolderHandler(CallbackRegister::OpenFolderHandler handler)
-{
-    CallbackRegister::GetInstance().SetOpenFolderHandler(std::move(handler));
-}
-
-void Engine::SetSecretStoreHandlers(CallbackRegister::SecretStoreHandlers handlers)
-{
-    CallbackRegister::GetInstance().SetSecretStoreHandlers(std::move(handlers));
-}
 
 std::vector<std::string> Engine::GetSecurityBookmarks() const
 {
@@ -574,7 +623,7 @@ std::string Engine::QueryCastPlaybackStatusJson(
     payload.currentTimeSeconds = status.currentTimeSeconds;
     payload.durationSeconds = FinishedConversionDuration(status).value_or(status.durationSeconds);
     payload.tvDurationSeconds = status.durationSeconds;
-    payload.isFromThisServer = status.isFromThisServer;
+    payload.isFromThisServer = status.isFromThisServer && !PlaysAnotherOwnersStream(status);
     payload.hasMediaInfo = !status.contentUrl.empty();
     payload.fastHash = StreamFastHash(status);
     if (payload.fastHash.empty())
@@ -611,9 +660,12 @@ std::string Engine::StopCastDevice(const std::string& ipAddress, int port, int t
 std::string Engine::SeekCastDevice(
     const std::string& ipAddress, int port, double positionSeconds, int timeoutMs) const
 {
-    // The user moved playback — don't hold back the next reports waiting
-    // for a resume point they've chosen to leave.
-    PlaybackHistory::GetInstance().ClearPendingResume();
+    // The user moved the app's playback — don't hold back the next reports
+    // waiting for a resume point they've chosen to leave.
+    if (const auto stream = StreamManager::GetInstance().GetStream(StreamOwner::App()))
+    {
+        PlaybackHistory::GetInstance().ClearPendingResume(stream->record.fastHash);
+    }
 
     return LogCastCommand(ipAddress, port, std::format("Seek to {:.1f}", positionSeconds),
         ChromecastControl::Seek(ipAddress, port, positionSeconds, timeoutMs));
@@ -629,7 +681,7 @@ std::string PrepareLocalLoad(const std::string& fastHash, const std::string& con
     std::vector<CastSubtitleTrackRef>& subtitleTracks, int& activeSubtitleTrackIndex, double startTimeSeconds)
 {
     std::erase_if(subtitleTracks, [&fastHash](const CastSubtitleTrackRef& track)
-        { return !EngineStreams::SubtitleTrackCanBeServed(fastHash, track.index); });
+        { return !EngineStreams::SubtitleTrackCanBeServed(StreamOwner::App(), fastHash, track.index); });
 
     // The receiver rejects a LOAD whose activeTrackIds names a track it
     // wasn't given, so playback would stop instead of just lacking
@@ -680,7 +732,7 @@ std::string Engine::SetCastSubtitleTrack(const std::string& ipAddress, int port,
     const auto command = std::format("subtitle track {} for {}", DescribeSubtitleTrack(subtitleTrackIndex), fastHash);
     const auto servable = [&] {
         return EngineRemote::Is(fastHash) ? impl->remoteCalls.CanServeSubtitle(fastHash, subtitleTrackIndex)
-                                          : EngineStreams::SubtitleTrackCanBeServed(fastHash, subtitleTrackIndex);
+                                          : EngineStreams::SubtitleTrackCanBeServed(StreamOwner::App(), fastHash, subtitleTrackIndex);
     };
     if (subtitleTrackIndex >= 0 && !servable())
     {
@@ -701,8 +753,8 @@ std::string Engine::FallBackToRelay(const std::string& fastHash, const std::stri
     return impl->remoteCalls.FallBackToRelay(fastHash, deviceKey).value_or("");
 }
 
-std::string Engine::InitiateStreamJson(
-    const std::string& fastHash, const TrackRequest& tracks, PlaylistType playlist, const std::string& deviceKey) const
+std::string Engine::InitiateStreamJson(const std::string& fastHash, const TrackRequest& tracks, PlaylistType playlist,
+    const std::string& deviceKey, const StreamDevice& device) const
 {
     Log::Info(LogCategory::Stream, "initiate {} audio={} subtitle={} {}{}{}", fastHash,
         DescribeRequested(tracks.audioTrackId, false), DescribeRequested(tracks.subtitleTrackId, true),
@@ -725,11 +777,12 @@ std::string Engine::InitiateStreamJson(
 
     // Opened before the stream starts, so its URLs carry the address and
     // port actually listened on.
-    const auto serverUrl = impl->session.Open();
+    const auto serverUrl = impl->session.Open(StreamOwner::App());
     if (serverUrl)
     {
         payload.serverUrl = *serverUrl;
-        EngineStreams::Start(payload, fastHash, tracks, StreamTargets::Resolve(playlist, deviceKey));
+        EngineStreams::Start(
+            payload, StreamOwner::App(), fastHash, tracks, StreamTargets::Resolve(playlist, deviceKey), device);
     }
     else
     {
@@ -746,7 +799,7 @@ std::string Engine::InitiateStreamJson(
     {
         Log::Error(LogCategory::Stream, "no stream started for {}: {}", fastHash, payload.error);
         // Nothing will play: let the session close like after an end.
-        impl->session.NotePlaybackEnded();
+        impl->session.NotePlaybackEnded(StreamOwner::App());
     }
 
     const auto json = glz::write_json(payload);
@@ -928,6 +981,10 @@ void Engine::SetAutoplayNextInFolder(bool enabled) { AutoplaySetting::Set(enable
 
 bool Engine::GetListenOnlyWhileStreaming() const { return ListenModeSetting::GetListenOnlyWhileStreaming(); }
 
+bool Engine::GetOneStreamAtATime() const { return OneStreamSetting::Get(); }
+
+void Engine::SetOneStreamAtATime(bool enabled) { OneStreamSetting::Set(enabled); }
+
 void Engine::SetListenOnlyWhileStreaming(bool enabled)
 {
     ListenModeSetting::SetListenOnlyWhileStreaming(enabled);
@@ -958,7 +1015,7 @@ void Engine::Log(const std::string& level, const std::string& category, const st
     ::Log::Write(::Log::LevelFromString(level).value_or(LogLevel::Info), category, message);
 }
 
-void Engine::SetAppVersion(const std::string& version)
+void Engine::ApplyAppVersion(const std::string& version)
 {
     ::Log::SetAppVersion(version);
     impl->remote.SetAppVersion(version);

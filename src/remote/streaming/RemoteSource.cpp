@@ -99,7 +99,7 @@ bool RemoteSource::HandleMessage(const std::string& peerId, const std::string& t
     {
         if (const auto ended = signaling::Read<PlaybackEnded>(text); ended && host)
         {
-            host->PlaybackEnded(ended->fastHash);
+            host->PlaybackEnded(peerId, ended->fastHash);
             NoteEnded(peerId, ended->fastHash);
         }
         return true;
@@ -108,7 +108,7 @@ bool RemoteSource::HandleMessage(const std::string& peerId, const std::string& t
     {
         if (const auto progress = signaling::Read<PlaybackProgress>(text); progress && host)
         {
-            host->ReportPlaybackProgress(
+            host->ReportPlaybackProgress(peerId,
                 progress->fastHash, progress->positionSeconds, progress->audioTrackId, progress->subtitleTrackId);
         }
         return true;
@@ -131,10 +131,12 @@ void RemoteSource::Initiate(const std::string& peerId, const InitiateRequest& re
         Describe(request.audioTrackId), Describe(request.subtitleTrackId),
         request.tvDeviceKey.empty() ? "-" : request.tvDeviceKey);
 
-    m_worker.Run([this, peerId, request] {
+    const StreamDevice device{
+        .kind = "remote", .id = peerId, .name = m_callbacks.nameOf ? m_callbacks.nameOf(peerId) : std::string()};
+    m_worker.Run([this, peerId, request, device] {
         const auto host = Host();
-        const auto previous = host ? host->CurrentStreamFastHash() : std::string();
-        auto result = host ? Start(*host, request) : Unavailable(request.requestId);
+        const auto previous = host ? host->CurrentStreamFastHash(peerId) : std::string();
+        auto result = host ? Start(*host, request, device) : Unavailable(request.requestId);
         m_thread.Post([this, alive = std::weak_ptr(m_lifetime), peerId, fastHash = request.fastHash, previous,
                           result] {
             if (alive.lock())
@@ -145,7 +147,7 @@ void RemoteSource::Initiate(const std::string& peerId, const InitiateRequest& re
     });
 }
 
-InitiateResult RemoteSource::Start(RemoteHost& host, const InitiateRequest& request)
+InitiateResult RemoteSource::Start(RemoteHost& host, const InitiateRequest& request, const StreamDevice& device)
 {
     InitiateResult result;
     result.requestId = request.requestId;
@@ -158,7 +160,7 @@ InitiateResult RemoteSource::Start(RemoteHost& host, const InitiateRequest& requ
     }
 
     const auto hosted = host.StartStream(
-        request.fastHash, TrackRequest{request.audioTrackId, request.subtitleTrackId}, *target);
+        request.fastHash, TrackRequest{request.audioTrackId, request.subtitleTrackId}, *target, device);
     const auto& initiation = hosted.initiation;
     result.success = initiation.success;
     result.error = initiation.error;
@@ -210,11 +212,6 @@ void RemoteSource::NoticeStarted(const std::string& peerId, const std::string& f
         return;
     }
 
-    if (!previous.empty() && !m_remoteFiles.contains(previous))
-    {
-        m_callbacks.onNotice("streamStoppedByPeer", peerId, host->Title(previous));
-    }
-    m_remoteFiles.insert(fastHash);
     m_callbacks.onNotice("remoteStreamStarted", peerId, host->Title(fastHash));
 }
 
@@ -245,9 +242,8 @@ void RemoteSource::SendTranscodeStatuses()
         return;
     }
 
-    const auto status = host->CurrentTranscode();
-    std::erase_if(m_peerStreams,
-        [&](const auto& item) { return !SendTranscodeStatus(*host, item.first, item.second, status); });
+    std::erase_if(m_peerStreams, [&](const auto& item)
+        { return !SendTranscodeStatus(*host, item.first, item.second, host->CurrentTranscode(item.first)); });
     ScheduleTranscodeStatuses();
 }
 
@@ -256,7 +252,7 @@ void RemoteSource::SendTranscodeStatuses()
 bool RemoteSource::SendTranscodeStatus(
     RemoteHost& host, const std::string& peerId, const PeerStream& stream, const TranscodeStatus& status)
 {
-    if (host.CurrentStreamFastHash() != stream.fastHash)
+    if (host.CurrentStreamFastHash(peerId) != stream.fastHash)
     {
         return false;
     }

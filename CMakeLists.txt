@@ -6,8 +6,19 @@ cmake_minimum_required(VERSION 3.25...4.4)
 # skips the manifest's default "bundled-ffmpeg" feature.
 option(MANGO_BUNDLE_FFMPEG "Build ffmpeg with vcpkg and ship it next to Mango" ON)
 
+# Off: an engine that never converts, for devices that only play what
+# another Mango serves (iPhone, Apple TV). No ffmpeg, no ffprobe, no encoder
+# probe, and nothing that starts a process (src/media/ffmpeg/,
+# src/platform/ChildProcess*). Pairing, the peer link, forwarding and the
+# HTTP server work as before.
+option(MANGO_CONVERSION "Convert video with ffmpeg" ON)
+
+if(NOT MANGO_CONVERSION)
+    set(MANGO_BUNDLE_FFMPEG OFF)
+endif()
+
 if(NOT MANGO_BUNDLE_FFMPEG)
-    if(NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    if(MANGO_CONVERSION AND NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
         message(FATAL_ERROR "MANGO_BUNDLE_FFMPEG=OFF is for Linux only: macOS and Windows have no other ffmpeg.")
     endif()
     # Other default features of vcpkg.json, if any are added, must be
@@ -35,7 +46,7 @@ file(GLOB_RECURSE CORE_SOURCES
 # Platform-specific backends are named by suffix (see src/platform/):
 #   *_Windows.cpp  Windows
 #   *_Posix.cpp    macOS and Linux (code that is truly shared)
-#   *_Apple.cpp    macOS
+#   *_Apple.cpp    macOS, iOS and tvOS (TARGET_OS_* inside, where they differ)
 #   *_Linux.cpp    Linux
 # Only the files for the target OS are compiled in. app/ uses the same.
 function(mango_keep_platform_sources sources)
@@ -52,11 +63,21 @@ endfunction()
 
 mango_keep_platform_sources(CORE_SOURCES)
 
+if(NOT MANGO_CONVERSION)
+    list(FILTER CORE_SOURCES EXCLUDE REGEX "/src/media/ffmpeg/")
+    list(FILTER CORE_SOURCES EXCLUDE REGEX "/src/platform/(ChildProcess|ExecutablePath)[^/]*\\.cpp$")
+endif()
+
 # Everything behind Engine (configuration/, file/, pipeline/, server/, …)
 add_library(MangoCore STATIC ${CORE_SOURCES})
 
 # Shown in each stream log's header (see src/log/Log.cpp).
 target_compile_definitions(MangoCore PRIVATE MANGO_ENGINE_VERSION="${PROJECT_VERSION}")
+
+# Only MediaBackend.cpp picks the backend.
+if(NOT MANGO_CONVERSION)
+    set_source_files_properties(src/media/MediaBackend.cpp PROPERTIES COMPILE_DEFINITIONS "MANGO_NO_CONVERSION=1")
+endif()
 
 # Remote streaming's default signaling service (wss://…/v1), used when
 # settings.json has no "remoteSignalingUrl". Empty: none, so remote streaming
@@ -186,12 +207,17 @@ endif()
 #
 option(MANGO_BUILD_TESTS "Build the engine tests" OFF)
 
+if(MANGO_BUILD_TESTS AND NOT MANGO_CONVERSION)
+    message(FATAL_ERROR "MANGO_BUILD_TESTS needs MANGO_CONVERSION: the tests cover the ffmpeg backend too.")
+endif()
+
 if(MANGO_BUILD_TESTS)
     enable_testing()
 
     add_executable(MangoTests tests/MangoTests.cpp tests/SessionTests.cpp tests/RemoteTests.cpp
         tests/ForwardingTests.cpp tests/TrackSelectionTests.cpp tests/FFmpegInstallTests.cpp
-        tests/EncoderOptionTests.cpp tests/LanRemoteTests.cpp tests/DlnaTests.cpp)
+        tests/EncoderOptionTests.cpp tests/LanRemoteTests.cpp tests/DlnaTests.cpp
+        tests/StreamManagerTests.cpp)
     target_include_directories(MangoTests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
     target_link_libraries(MangoTests PRIVATE MangoCore)
 

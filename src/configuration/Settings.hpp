@@ -70,6 +70,8 @@ public:
       {"streamStartReadyPercent", 10},
       {"autoplayNextInFolder", true},
       {"listenOnlyWhileStreaming", true},
+      // One video at a time, as before several streams (see OneStreamSetting).
+      {"oneStreamAtATime", false},
       // DLNA media server (browse mode, see DlnaServerSetting). Off by default.
       {"dlnaServerEnabled", false},
       // Made once on first start (see DlnaServerIdentity), so TVs keep

@@ -4,6 +4,7 @@
 
 #include <glaze/glaze.hpp>
 
+#include "CurrentConversion.hpp"
 #include "configuration/Settings.hpp"
 #include "configuration/TrackPreferencesStore.hpp"
 #include "file/File.hpp"
@@ -13,6 +14,7 @@
 #include "pipeline/playback/PlaybackHistory.hpp"
 #include "remote/RemoteStreaming.hpp"
 #include "pipeline/stream/profiles/ProfileFiles.hpp"
+#include "receivers/PeerReceiver.hpp"
 
 namespace mango
 {
@@ -105,6 +107,12 @@ TranscodeStatus EngineSessionBackend::GetTranscodeStatus()
     return Parse<TranscodeStatus>(m_engine.GetTranscodeStatusJson());
 }
 
+TranscodeStatus EngineSessionBackend::GetPeerTranscodeStatus(const ReceiverDevice& device)
+{
+    const auto peerId = PeerReceiver::PeerIdOf(device.receiverId);
+    return peerId ? CurrentConversion::LocalStatus(StreamOwner::Remote(*peerId)) : TranscodeStatus{};
+}
+
 double EngineSessionBackend::SecondsSinceLastStreamRequest() { return m_engine.GetSecondsSinceLastStreamRequest(); }
 
 void EngineSessionBackend::SelectFile() { m_engine.SelectFile(); }
@@ -125,6 +133,7 @@ SettingsState EngineSessionBackend::ReadSettings()
         .encodingPreset = m_engine.GetEncodingPreset(),
         .autoplayNextInFolder = m_engine.GetAutoplayNextInFolder(),
         .listenOnlyWhileStreaming = m_engine.GetListenOnlyWhileStreaming(),
+        .oneStreamAtATime = m_engine.GetOneStreamAtATime(),
         .dlnaServerEnabled = m_engine.GetDlnaServerEnabled(),
         .searchChromecast = Settings::GetBoolSetting(kSearchChromecastKey).value_or(true),
         .searchDlna = Settings::GetBoolSetting(kSearchDlnaKey).value_or(true),
@@ -155,6 +164,8 @@ void EngineSessionBackend::SetEncodingPreset(const std::string& preset) { m_engi
 void EngineSessionBackend::SetAutoplayNextInFolder(bool enabled) { m_engine.SetAutoplayNextInFolder(enabled); }
 
 void EngineSessionBackend::SetListenOnlyWhileStreaming(bool enabled) { m_engine.SetListenOnlyWhileStreaming(enabled); }
+
+void EngineSessionBackend::SetOneStreamAtATime(bool enabled) { m_engine.SetOneStreamAtATime(enabled); }
 
 void EngineSessionBackend::SetDlnaServerEnabled(bool enabled) { m_engine.SetDlnaServerEnabled(enabled); }
 
@@ -221,13 +232,13 @@ void EngineSessionBackend::SetRemoteNoticeListener(RemoteNoticeListener listener
 
 bool EngineSessionBackend::MediaToolsMissing() { return !MediaBackends::Get().HasTools(); }
 
-StreamInitiation EngineSessionBackend::InitiateStream(
-    const std::string& fastHash, const TrackRequest& tracks, PlaylistType playlist, const std::string& deviceKey)
+StreamInitiation EngineSessionBackend::InitiateStream(const std::string& fastHash, const TrackRequest& tracks,
+    PlaylistType playlist, const std::string& deviceKey, const StreamDevice& device)
 {
     StreamInitiation failed;
     failed.error = "unknown";
     return Parse<StreamInitiation>(
-        m_engine.InitiateStreamJson(fastHash, tracks, playlist, deviceKey), failed);
+        m_engine.InitiateStreamJson(fastHash, tracks, playlist, deviceKey, device), failed);
 }
 
 int EngineSessionBackend::StreamStartDelayMs() { return m_engine.GetStreamStartDelayMs(); }

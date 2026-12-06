@@ -144,19 +144,19 @@ void PlaybackHistory::Report(
     Log::Debug(LogCategory::History, "report {} pos={:.1f} audio={} subtitle={}", fastHash, positionSeconds,
         audioTrackId, subtitleTrackId);
 
-    if (m_pendingResume && m_pendingResume->fastHash == fastHash)
+    if (const auto pending = m_pendingResumes.find(fastHash); pending != m_pendingResumes.end())
     {
         const bool reached = positionSeconds >=
-            m_pendingResume->startPositionSeconds - pendingResumeToleranceSeconds;
+            pending->second.startPositionSeconds - pendingResumeToleranceSeconds;
 
-        if (!reached && std::chrono::steady_clock::now() < m_pendingResume->deadline)
+        if (!reached && std::chrono::steady_clock::now() < pending->second.deadline)
         {
             return;
         }
 
         Log::Info(LogCategory::History, "pending resume of {} {} at {:.1f} (resume point {:.1f})", fastHash,
-            reached ? "reached" : "timed out", positionSeconds, m_pendingResume->startPositionSeconds);
-        m_pendingResume.reset();
+            reached ? "reached" : "timed out", positionSeconds, pending->second.startPositionSeconds);
+        m_pendingResumes.erase(pending);
     }
 
     PlaybackRecord updated;
@@ -212,12 +212,12 @@ void PlaybackHistory::BeginSession(const std::string& fastHash, double startPosi
 
     if (startPositionSeconds > 0)
     {
-        m_pendingResume = PendingResume{fastHash, startPositionSeconds,
-            std::chrono::steady_clock::now() + pendingResumeTimeout};
+        m_pendingResumes.insert_or_assign(fastHash,
+            PendingResume{startPositionSeconds, std::chrono::steady_clock::now() + pendingResumeTimeout});
     }
     else
     {
-        m_pendingResume.reset();
+        m_pendingResumes.erase(fastHash);
     }
 
     if (m_dirty)
@@ -226,14 +226,13 @@ void PlaybackHistory::BeginSession(const std::string& fastHash, double startPosi
     }
 }
 
-void PlaybackHistory::ClearPendingResume()
+void PlaybackHistory::ClearPendingResume(const std::string& fastHash)
 {
     std::lock_guard lock(m_mutex);
-    if (m_pendingResume)
+    if (m_pendingResumes.erase(fastHash) > 0)
     {
-        Log::Info(LogCategory::History, "pending resume of {} ended by a seek", m_pendingResume->fastHash);
+        Log::Info(LogCategory::History, "pending resume of {} ended by a seek", fastHash);
     }
-    m_pendingResume.reset();
 }
 
 void PlaybackHistory::Remove(const std::string& fastHash)

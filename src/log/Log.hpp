@@ -9,8 +9,10 @@
 
 #include "LogLevel.hpp"
 
-// The engine-wide log. While a stream is current its lines go to
-// streams/<fastHash>/mango.log (next to ffmpeg.log); otherwise only to the
+// The engine-wide log. Each running stream has its own mango.log in its
+// folder (next to ffmpeg.log, see StreamFolders). A line written for a
+// stream - inside a StreamScope - goes to that stream's log only; any other
+// line to every open stream log. With no stream open, lines only reach the
 // carry-over buffer that's written at the top of the next stream's log.
 // Debug builds also mirror every line to stderr. Never blocks on I/O.
 //
@@ -73,11 +75,32 @@ void Debug(std::string_view category, std::format_string<Args...> format, Args&&
 
 // StreamManager::StartStream, once the folder exists. streamDescription
 // (title, fastHash, tracks) goes into the file's header.
-void OpenStreamLog(const std::filesystem::path& streamFolder, std::string_view streamDescription);
+void OpenStreamLog(
+    const std::string& streamId, const std::filesystem::path& streamFolder, std::string_view streamDescription);
 
-// StreamManager::StopCurrentStream, before deleting the folder. Returns
-// once the file is closed.
-void CloseStreamLog();
+// StreamManager, when it stops the stream, before cleaning its folder.
+// Returns once the file is closed.
+void CloseStreamLog(const std::string& streamId);
+
+// While one lives, this thread's lines go to streamId's log only (see the
+// top of this file). Nests: the previous scope comes back after it. An
+// empty streamId means "no stream".
+class StreamScope
+{
+   public:
+    explicit StreamScope(std::string streamId);
+    ~StreamScope();
+
+    StreamScope(const StreamScope&) = delete;
+    StreamScope& operator=(const StreamScope&) = delete;
+
+   private:
+    std::string m_previous;
+};
+
+// This thread's StreamScope's stream ID; empty outside one. For work
+// handed to another thread, which opens its own StreamScope with it.
+[[nodiscard]] std::string CurrentStream();
 
 // Returns once everything logged so far is written.
 void Flush();

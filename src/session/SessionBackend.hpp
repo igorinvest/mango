@@ -29,6 +29,9 @@ class SessionBackend
     virtual std::vector<LibraryFolderEntry> GetLibraryFolders() = 0;
     virtual LibraryScanInfo GetScanStatus() = 0;
     virtual TranscodeStatus GetTranscodeStatus() = 0;
+    // The conversion of the stream a paired Mango runs on this computer for
+    // device, one of that Mango's devices (ReceiverStart::AskPeer).
+    virtual TranscodeStatus GetPeerTranscodeStatus(const ReceiverDevice& device) = 0;
     virtual double SecondsSinceLastStreamRequest() = 0;
     virtual void SelectFile() = 0;
     virtual void SelectFolder() = 0;
@@ -45,6 +48,7 @@ class SessionBackend
     virtual void SetEncodingPreset(const std::string& preset) = 0;
     virtual void SetAutoplayNextInFolder(bool enabled) = 0;
     virtual void SetListenOnlyWhileStreaming(bool enabled) = 0;
+    virtual void SetOneStreamAtATime(bool enabled) = 0;
     virtual void SetDlnaServerEnabled(bool enabled) = 0;
     // kind as in Session::SetDeviceKindEnabled, already checked.
     virtual void SetDeviceKindEnabled(const std::string& kind, bool enabled) = 0;
@@ -77,9 +81,9 @@ class SessionBackend
     virtual bool MediaToolsMissing() { return false; }
 
     // Streams.
-    // tracks and deviceKey as in Engine::InitiateStreamJson.
+    // tracks, deviceKey and device as in Engine::InitiateStreamJson.
     virtual StreamInitiation InitiateStream(const std::string& fastHash, const TrackRequest& tracks, PlaylistType playlist,
-        const std::string& deviceKey) = 0;  // blocking
+        const std::string& deviceKey, const StreamDevice& device) = 0;  // blocking
     virtual int StreamStartDelayMs() = 0;
     virtual bool IsStreamStartReady() = 0;
     virtual void ReportPlaybackProgress(
@@ -106,8 +110,7 @@ class SessionBackend
     // Scanned devices of these kinds ("chromecast", "dlna"). Blocking.
     virtual ReceiverDiscovery DiscoverDevices(const std::vector<std::string>& kinds) = 0;
 
-    // A paired Mango's devices (see docs/scope/peer-push-scope.md, section
-    // 5). Not blocking: the latest list.
+    // A paired Mango's devices. Not blocking: the latest list.
     virtual std::vector<ReceiverDevice> PeerTargetDevices() { return {}; }
 
     // Blocking.

@@ -17,7 +17,7 @@ namespace mango::remote
 // on this network), and a GET of the stream's direct-probe.txt there
 // returns the value A sent over the authenticated link: that proves B
 // reached A's current stream, not another device at the same private
-// address on another network. See docs/scope/direct-lan-playback-scope.md.
+// address on another network.
 //
 // Pure apart from the one HTTP request, which goes through Fetch.
 class DirectPath

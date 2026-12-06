@@ -7,8 +7,7 @@
 #include <string_view>
 #include <vector>
 
-// The cryptography remote streaming needs (see
-// docs/scope/hybrid_streaming_architecture.md), from OpenSSL — the library
+// The cryptography remote streaming needs, from OpenSSL — the library
 // libdatachannel already brings. mbedTLS stays for Cast TLS: its 3.x has no
 // Ed25519.
 namespace mango::remote::Crypto

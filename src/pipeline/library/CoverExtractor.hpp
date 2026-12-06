@@ -8,9 +8,9 @@
 #include "FileRecord.hpp"
 
 // Extracts a cover/poster image for a file into its persistent metadata
-// folder (see FileRecord::getMetadataFolder), kept separate from
-// getStreamFolder() since that one is wiped every time a new stream is
-// initiated (see StreamManager) and covers are meant to persist. Prefers a
+// folder (see FileRecord::getMetadataFolder), kept separate from the
+// stream's folder (see StreamFolders) since that one is wiped every time a
+// new stream is initiated and covers are meant to persist. Prefers a
 // file's embedded artwork - either an MKV attachment named like
 // cover.jpg/poster.jpg, or an MP4-style attached picture - found in the
 // file's MediaInfo, and falls back to a frame 10% into the video for a file

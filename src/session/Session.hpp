@@ -42,8 +42,7 @@ struct SessionTimings
     std::chrono::milliseconds directStallTimeout{15000};
 };
 
-// A playback a paired Mango pushed to this one (see
-// docs/scope/peer-push-scope.md), as Session::PeerPlayback reports it.
+// A playback a paired Mango pushed to this one, as Session::PeerPlayback reports it.
 // state: "loading", "playing", "paused", "buffering", "idle", "ended" or
 // "error".
 struct PushedPlayback
@@ -57,8 +56,7 @@ struct PushedPlayback
     int subtitleTrackId = -1;
 };
 
-// The app-level state and flows both native apps and the CLI share (see
-// docs/scope/shared-app-session-scope.md): the library's sections, the
+// The app-level state and flows both native apps and the CLI share: the library's sections, the
 // devices, starting a stream, the TV's status, cast commands, folder
 // autoplay and remembered tracks. Owned by Engine (Engine::GetSession).
 //
@@ -110,8 +108,7 @@ class Session
     void RefreshDevices();
     void SelectDevice(const std::string& receiverId);
 
-    // The app's own player as a device, played over HLS (see
-    // docs/scope/local-player-scope.md): kind "airplay" on macOS (name
+    // The app's own player as a device, played over HLS: kind "airplay" on macOS (name
     // "AirPlay"), "local" on Windows ("This PC") and the Linux desktop app
     // ("This computer"). Its receiverId is the kind. An empty kind takes it
     // away.
@@ -121,8 +118,7 @@ class Session
     // point unless startSeconds says otherwise. sectionId is the library
     // section it was started from, which becomes the playlist ("" or
     // "manual" for none). Tracks: a kind set in chosen (subtitles -1 for
-    // off), else the card's pending pick, else the engine picks (see
-    // docs/scope/track-selection-scope.md). Ignored while another start is
+    // off), else the card's pending pick, else the engine picks. Ignored while another start is
     // running.
     void Play(const std::string& fastHash, const std::string& sectionId,
         std::optional<double> startSeconds = std::nullopt, const TrackRequest& chosen = {});
@@ -157,8 +153,7 @@ class Session
     // The app's player was closed.
     void LocalPlayerClosed();
 
-    // ---- Pushing from a paired Mango (remote streaming on B; see
-    // docs/scope/peer-push-scope.md, section 6)
+    // ---- Pushing from a paired Mango (remote streaming on B)
 
     // peerId's push: plays entryId (its library, "remote:<peer>:…") on
     // receiverId as this side's own Play would, marked as started by
@@ -182,6 +177,8 @@ class Session
     void SetEncodingPreset(const std::string& preset);
     void SetAutoplayNextInFolder(bool enabled);
     void SetListenOnlyWhileStreaming(bool enabled);
+    // "One video at a time": applies from the next stream start.
+    void SetOneStreamAtATime(bool enabled);
     // "Share library with TVs (DLNA)": applies right away.
     void SetDlnaServerEnabled(bool enabled);
     // Whether this Mango's own device list has a kind: "chromecast" and

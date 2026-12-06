@@ -7,7 +7,7 @@ namespace mango
 {
 
 // How much a notice matters; the apps pick the banner's look and how long
-// it stays from it (see docs/scope/user-notifications-scope.md).
+// it stays from it.
 enum class NoticeSeverity
 {
     Info,
@@ -56,7 +56,7 @@ inline constexpr std::string_view SettingsFileReset = "settingsFileReset";
 // the bundled one). No params.
 inline constexpr std::string_view FfmpegMissing = "ffmpegMissing";
 
-// Remote streaming (see "Notices" in docs/scope/hybrid_streaming_architecture.md).
+// Remote streaming.
 // peer is the other Mango's name.
 // params: peer.
 inline constexpr std::string_view Paired = "paired";
@@ -71,7 +71,7 @@ inline constexpr std::string_view RemoteStreamStarted = "remoteStreamStarted";
 // params: peer, file.
 inline constexpr std::string_view StreamStoppedByPeer = "streamStoppedByPeer";
 
-// Pushing playback to a paired Mango (see docs/scope/peer-push-scope.md).
+// Pushing playback to a paired Mango.
 // On B: peer started file on device ("Office Mac is playing Movie.mkv on
 // Mum's TV"). params: peer, file, device.
 inline constexpr std::string_view PushStarted = "pushStarted";

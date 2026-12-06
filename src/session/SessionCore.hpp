@@ -59,6 +59,7 @@ class SessionCore
     void SetEncodingPreset(const std::string& preset);
     void SetAutoplayNextInFolder(bool enabled);
     void SetListenOnlyWhileStreaming(bool enabled);
+    void SetOneStreamAtATime(bool enabled);
     void SetDlnaServerEnabled(bool enabled);
     void SetDeviceKindEnabled(const std::string& kind, bool enabled);
     void SetLogDebug(bool enabled);
@@ -156,6 +157,7 @@ class SessionCore
     void Housekeeping();
     void RefreshServer();
     void RefreshTranscode();
+    [[nodiscard]] TranscodeStatus SelectedTranscode();
     void RefreshSleep();
     void OnLibraryChanged();
     void ScheduleLibraryRefresh();

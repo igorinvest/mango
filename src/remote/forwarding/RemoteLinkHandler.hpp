@@ -18,8 +18,7 @@ namespace mango::remote
 
 class ForwardingClient;
 
-// B's /remote/<peerId>/<path> route (step 7 of
-// docs/scope/hybrid_streaming_architecture.md): forwards the TV's request
+// B's /remote/<peerId>/<path> route: forwards the TV's request
 // to the paired peer A as <path> — only a path A's HTTP server has (see
 // ForwardingAdapter::IsServerPath) — and streams A's answer back through
 // httplib's content provider. Status, Content-Type, Content-Range and

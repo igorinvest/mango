@@ -8,9 +8,7 @@
 #include "../../pipeline/stream/target/StreamTarget.hpp"
 #include "../link/HelloMessage.hpp"
 
-// The transcoding target of a remote stream (see "Version compatibility" in
-// docs/scope/hybrid_streaming_architecture.md and Part 2 of
-// docs/scope/device-transcoding-profiles-scope.md). B decides it for its
+// The transcoding target of a remote stream. B decides it for its
 // TV and fits it to A's example from hello; A reads it strictly and never
 // fills a gap from its own settings.
 namespace mango::remote::RemoteTarget

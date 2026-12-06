@@ -27,7 +27,7 @@ mango::NowPlayingState NowPlaying(const CommandContext& context)
 }
 
 // The TVs this console plays on: Chromecasts, DLNA TVs, and paired Mangos'
-// devices it may push to (kind "peer", see docs/scope/peer-push-scope.md).
+// devices it may push to (kind "peer").
 std::vector<mango::SessionDevice> Chromecasts(const mango::DevicesState& state)
 {
     std::vector<mango::SessionDevice> chromecasts;

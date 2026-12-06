@@ -66,7 +66,7 @@ struct StreamProfile
 
     // Whether the conversion muxes the selected subtitle track in. DASH
     // uses sidecar files instead, and Progressive (DLNA) plays without
-    // subtitles for now (see docs/scope/dlna-push-scope.md).
+    // subtitles for now.
     [[nodiscard]] bool MuxesSubtitles() const
     {
         return !sidecarSubtitles && playlist != PlaylistType::Progressive;

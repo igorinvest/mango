@@ -12,8 +12,7 @@ namespace mango
 
 // DLNA TVs: found over SSDP, controlled over UPnP AVTransport, playing the
 // Progressive (MPEG-TS) stream. receiverId and profile key "dlna:<UDN>".
-// No subtitles. Seek reloads the stream at the new position (see
-// docs/scope/dlna-push-scope.md).
+// No subtitles. Seek reloads the stream at the new position.
 class DlnaReceiver final : public Receiver
 {
    public:

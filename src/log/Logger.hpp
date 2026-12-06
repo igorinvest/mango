@@ -6,6 +6,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -38,10 +39,12 @@ std::string FormatLogLine(std::chrono::system_clock::time_point time, LogLevel l
 
 char LogLevelLetter(LogLevel level);
 
-// Writes log lines into at most one file at a time, from a background
-// thread: callers only take a short lock to push. Open/Close go through the
-// same queue, so every line lands in the file that was open when it was
-// logged.
+// Writes log lines into files, from a background thread: callers only take
+// a short lock to push. Each file has a key (a stream's ID); a line with a
+// key goes to that file only, a line without one (or whose key has no open
+// file) to every open file.
+// Open/Close go through the same queue, so every line lands in the files
+// that were open when it was logged.
 class Logger
 {
    public:
@@ -53,15 +56,16 @@ class Logger
 
     [[nodiscard]] bool IsEnabled(LogLevel level) const;
 
-    void Write(LogLevel level, std::string_view category, std::string_view message);
+    // key: the file it's for; empty for every open file.
+    void Write(LogLevel level, std::string_view category, std::string_view message, std::string_view key = {});
 
-    // Closes the current file (if any) and opens path for appending. The
-    // header lines come first, then the carry-over buffer.
-    void Open(const std::filesystem::path& path, std::vector<std::string> headerLines);
+    // Opens path for appending as key's file, closing key's previous one.
+    // The header lines come first, then the carry-over buffer.
+    void Open(const std::string& key, const std::filesystem::path& path, std::vector<std::string> headerLines);
 
-    // Writes everything logged so far, then closes the file. Returns once
+    // Writes everything logged so far, then closes key's file. Returns once
     // it's closed, so its folder can be deleted.
-    void Close();
+    void Close(const std::string& key);
 
     // Returns once everything logged so far has been written.
     void Flush();
@@ -78,6 +82,7 @@ class Logger
     {
         EntryKind kind = EntryKind::Line;
         LogLevel level = LogLevel::Info;
+        std::string key;
         std::string text;
         std::filesystem::path path;
         std::vector<std::string> lines;
@@ -93,10 +98,17 @@ class Logger
     void WriterLoop();
     void WriteBatch(std::vector<Entry>& batch, std::size_t dropped);
     void Process(Entry& entry);
+    struct OpenFileState
+    {
+        std::ofstream stream;
+        std::size_t bytes = 0;
+        bool truncated = false;
+    };
+
     void OpenFile(const Entry& entry);
-    void CloseFile();
-    void WriteLine(std::string_view line);
-    void WriteToFile(std::string_view line);
+    void CloseFile(const std::string& key);
+    void WriteLine(std::string_view line, const std::string& key);
+    void WriteToFile(OpenFileState& file, std::string_view line);
 
     const LoggerOptions m_options;
 
@@ -110,10 +122,8 @@ class Logger
     bool m_writing = false;
     bool m_stop = false;
 
-    // Writer thread only.
-    std::ofstream m_file;
-    std::size_t m_fileBytes = 0;
-    bool m_truncated = false;
+    // Writer thread only. By key.
+    std::map<std::string, OpenFileState> m_files;
 
     std::thread m_writer;
 };

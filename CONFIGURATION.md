@@ -99,6 +99,9 @@ H.265 (HEVC) support for Chromecast.
   default).
 - `listenOnlyWhileStreaming`: opens the HTTP port only while something streams (`true` by
   default).
+- `oneStreamAtATime`: **One video at a time** (`false` by default). When on, starting a video
+  stops every other video Mango is streaming, a paired Mango's or a DLNA TV's too, and deletes its
+  converted files.
 - `dlnaServerEnabled`: **Share library with TVs (DLNA)** (`false` by default). While it's on, the
   HTTP port stays open whatever `listenOnlyWhileStreaming` says.
 - `dlnaServerUuid`: the ID TVs know Mango by when they browse it. Made on first use; leave it as

@@ -11,8 +11,7 @@ namespace mango
 // How Play reaches a receiver:
 //   LoadUrl: this server starts the stream and the device loads its URL
 //   (Chromecast).
-//   AskPeer: a paired Mango is asked to play, and starts the stream itself
-//   (see docs/scope/peer-push-scope.md).
+//   AskPeer: a paired Mango is asked to play, and starts the stream itself.
 enum class ReceiverStart
 {
     LoadUrl,

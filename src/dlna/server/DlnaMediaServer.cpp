@@ -189,7 +189,7 @@ bool DlnaMediaServer::ServeItem(const httplib::Request& req, httplib::Response& 
     }
     // The newest request wins: a TV asking for another video replaces
     // whatever streams now, as Play in the apps does.
-    const auto streamId = start ? start(*fastHash) : std::nullopt;
+    const auto streamId = start ? start(*fastHash, req.remote_addr) : std::nullopt;
     const auto record = streamId ? StreamManager::GetInstance().FindStream(*streamId) : std::nullopt;
     if (!record)
     {

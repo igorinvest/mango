@@ -1,6 +1,5 @@
-// mango::Session against FakeSessionBackend: the flows moved from the apps
-// (see docs/scope/shared-app-session-scope.md, Testing), plus its pure
-// parts — sections, autoplay bookkeeping, track carry-over, coalescing.
+// mango::Session against FakeSessionBackend: the flows moved from the apps,
+// plus its pure parts — sections, autoplay bookkeeping, track carry-over, coalescing.
 
 #include <atomic>
 #include <chrono>
@@ -107,6 +106,7 @@ struct Fixture
     DevicesState Devices() const { return Part<DevicesState>(*session, SessionPart::Devices); }
     LibraryState Library() const { return Part<LibraryState>(*session, SessionPart::Library); }
     NowPlayingState NowPlaying() const { return Part<NowPlayingState>(*session, SessionPart::NowPlaying); }
+    TranscodeStatus Transcode() const { return Part<TranscodeStatus>(*session, SessionPart::Transcode); }
     AutoplayState Autoplay() const { return Part<AutoplayState>(*session, SessionPart::Autoplay); }
     // The newest notice; an empty one before the first.
     SessionNotice Notice() const
@@ -537,6 +537,29 @@ void StreamStartCarriesDeviceKey()
         "the TV's key is passed to the stream start");
 }
 
+// The stream is filed under the selected TV: its TXT id, or its IP
+// without one (see StreamFolders).
+void StreamStartCarriesStreamDevice()
+{
+    Fixture f;
+    f.session->Play("h1", kFolderSection);
+    Check(WaitUntil([&] { return f.HasCall("initiate h1 audio=auto sub=auto"); }), "the stream starts");
+    {
+        auto lock = f.fake->Lock();
+        Check(f.fake->lastStreamDevice ==
+                  StreamDevice{.kind = "chromecast", .id = "10.0.0.5", .name = "Living Room"},
+            "a TV without a TXT id is filed by IP");
+        f.fake->devices[0].profileKey = "chromecast:abc123";
+    }
+    f.session->RefreshDevices();
+    std::this_thread::sleep_for(50ms);
+    f.session->Play("h2", kFolderSection);
+    Check(WaitUntil([&] { return f.HasCall("initiate h2 audio=auto sub=auto device=chromecast:abc123"); }), "the second stream starts");
+    auto lock = f.fake->Lock();
+    Check(f.fake->lastStreamDevice == StreamDevice{.kind = "chromecast", .id = "abc123", .name = "Living Room"},
+        "a TV with a TXT id is filed by it");
+}
+
 // The session takes how to play from the device, not from its kind: a
 // kind it has never heard of plays like a Chromecast when it says so.
 void AnyDeviceKindPlays()
@@ -555,7 +578,7 @@ void AnyDeviceKindPlays()
     Check(WaitUntil([&] { return f.NowPlaying().target == "otherkind"; }), "now playing names its kind");
 }
 
-// ---- Chosen tracks (docs/scope/track-selection-scope.md, section 3) --------
+// ---- Chosen tracks --------
 
 // A card pick is pending until Play, which sends only that kind.
 void CardPickSendsOnlyThatKind()
@@ -839,6 +862,28 @@ void PushToBusyPeer()
     Check(f.Notice().params["device"] == "Mum's TV · Mum's PC", "naming it");
 }
 
+// The cards show what converts for the selected device: the app's own
+// stream for its TVs, the stream a paired Mango runs here for its devices.
+void TranscodeFollowsSelectedDevice()
+{
+    Fixture f;
+    {
+        auto lock = f.fake->Lock();
+        f.fake->peerDevices = {PeerDevice()};
+        f.fake->transcode = {.fastHash = "h1", .percent = 40.0, .error = {}};
+        f.fake->peerTranscode = {.fastHash = "h2", .percent = 70.0, .error = {}};
+    }
+    Check(WaitUntil([&] { return f.Transcode().fastHash == "h1"; }), "the app's TV: the app's conversion");
+
+    WaitUntil([&] { return f.Devices().devices.size() == 2; });
+    f.session->SelectDevice(kPeerDevice);
+    Check(WaitUntil([&] { return f.Transcode().fastHash == "h2" && f.Transcode().percent == 70.0; }),
+        "the peer's TV: the peer's conversion here");
+
+    f.session->SelectDevice(kDevice);
+    Check(WaitUntil([&] { return f.Transcode().fastHash == "h1"; }), "back to the app's");
+}
+
 // On B: a push plays like this side's own Play, and this side's user
 // taking over ends it.
 void PlayForPeerRuns()
@@ -913,6 +958,7 @@ std::vector<TestCase> SessionTestCases()
         {"session: the local player plays HLS", LocalPlayerPlaysHls},
         {"session: device kinds can be switched off", DeviceKindsCanBeSwitchedOff},
         {"session: stream start carries the device key", StreamStartCarriesDeviceKey},
+        {"session: stream start carries the stream device", StreamStartCarriesStreamDevice},
         {"session: any device kind plays", AnyDeviceKindPlays},
         {"session: a card pick sends only that kind", CardPickSendsOnlyThatKind},
         {"session: Play's chosen tracks win", PlayChosenTracksWin},
@@ -927,6 +973,7 @@ std::vector<TestCase> SessionTestCases()
         {"session: direct playback watch", DirectWatchVerdicts},
         {"session: push to a paired Mango's device", PushToPeerDevice},
         {"session: push to a busy device", PushToBusyPeer},
+        {"session: transcode follows the selected device", TranscodeFollowsSelectedDevice},
         {"session: a push plays like Play", PlayForPeerRuns},
         {"session: a push while B's user watches", PlayForPeerWhileBusy},
         {"session: direct load falls back to the relay", DirectLoadFallsBackToRelay},

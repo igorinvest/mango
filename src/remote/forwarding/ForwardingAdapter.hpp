@@ -31,8 +31,7 @@ struct LocalResponse
     std::string body;
 };
 
-// A's end of HTTP forwarding (step 6 of
-// docs/scope/hybrid_streaming_architecture.md): answers B's requests by
+// A's end of HTTP forwarding: answers B's requests by
 // calling A's own HTTP server on its listening address, and streams the
 // response back as head, chunks and end. Only /stream/<id>/<file> and
 // /cover/<id> reach the server; Host::localRoute answers paths A serves in

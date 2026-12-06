@@ -15,7 +15,7 @@ struct AutoplayCountdown
     std::chrono::system_clock::time_point deadline;
 };
 
-// "Folder as playlist" (docs/implemented/folder-playlist-scope.md): which
+// "Folder as playlist": which
 // section the current video was started from, whether its end was already
 // handled, and the countdown to the next one. Doesn't decide what
 // "finished" means — the engine does (Engine::ClassifyCastPlaybackEnd) —

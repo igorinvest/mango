@@ -31,6 +31,7 @@
 #include "media/ffmpeg/conversion/FfmpegConversion.hpp"
 #include "pipeline/playback/PlaybackEndDetector.hpp"
 #include "pipeline/StreamId.hpp"
+#include "pipeline/stream/StreamFolders.hpp"
 #include "server/NetworkUtils.hpp"
 #include "server/RequestGuard.hpp"
 #include "server/SessionPolicy.hpp"
@@ -745,19 +746,19 @@ void LogLevelFiltering()
     {
         Logger logger(LoggerOptions{.debugEnabled = false});
         Check(!logger.IsEnabled(LogLevel::Debug) && logger.IsEnabled(LogLevel::Info), "Debug off, Info on");
-        logger.Open(temp.path / "off.log", {"header"});
+        logger.Open("s", temp.path / "off.log", {"header"});
         logger.Write(LogLevel::Debug, "Cast", "poll");
         logger.Write(LogLevel::Info, "Cast", "change");
-        logger.Close();
+        logger.Close("s");
     }
     const auto off = ReadLines(temp.path / "off.log");
     Check(!Contains(off, "poll") && Contains(off, "change"), "Debug line skipped when off");
 
     {
         Logger logger(LoggerOptions{.debugEnabled = true});
-        logger.Open(temp.path / "on.log", {"header"});
+        logger.Open("s", temp.path / "on.log", {"header"});
         logger.Write(LogLevel::Debug, "Cast", "poll");
-        logger.Close();
+        logger.Close("s");
     }
     Check(Contains(ReadLines(temp.path / "on.log"), "D [Cast] poll"), "Debug line written when on");
 }
@@ -767,12 +768,12 @@ void LogSizeCap()
     TempFolder temp;
     {
         Logger logger(LoggerOptions{.maxFileBytes = 1000});
-        logger.Open(temp.path / "capped.log", {"header"});
+        logger.Open("s", temp.path / "capped.log", {"header"});
         for (int i = 0; i < 100; ++i)
         {
             logger.Write(LogLevel::Info, "Stream", "a line long enough to fill the file quickly");
         }
-        logger.Close();
+        logger.Close("s");
     }
 
     const auto lines = ReadLines(temp.path / "capped.log");
@@ -791,9 +792,9 @@ void LogCarryOver()
         logger.Write(LogLevel::Debug, "Server", "request");
         logger.Write(LogLevel::Info, "Playlist", "countdown");
         logger.Write(LogLevel::Info, "Playlist", "next video");
-        logger.Open(temp.path / "b.log", {"Mango log header"});
+        logger.Open("s", temp.path / "b.log", {"Mango log header"});
         logger.Write(LogLevel::Info, "Stream", "started");
-        logger.Close();
+        logger.Close("s");
     }
 
     const auto lines = ReadLines(temp.path / "b.log");
@@ -809,6 +810,33 @@ void LogCarryOver()
     }
 }
 
+// Two streams at once: each line in its own stream's log, a line without
+// a stream (or of a stream without a log) in both.
+void LogPerStream()
+{
+    TempFolder temp;
+    {
+        Logger logger;
+        logger.Open("a", temp.path / "a.log", {"header"});
+        logger.Open("b", temp.path / "b.log", {"header"});
+        logger.Write(LogLevel::Info, "Stream", "only a", "a");
+        logger.Write(LogLevel::Info, "Stream", "only b", "b");
+        logger.Write(LogLevel::Info, "Engine", "both");
+        logger.Write(LogLevel::Info, "Server", "unknown stream", "gone");
+        logger.Close("a");
+        logger.Write(LogLevel::Info, "Stream", "after a closed", "a");
+        logger.Close("b");
+    }
+
+    const auto a = ReadLines(temp.path / "a.log");
+    const auto b = ReadLines(temp.path / "b.log");
+    Check(Contains(a, "only a") && !Contains(a, "only b"), "a's line only in a");
+    Check(Contains(b, "only b") && !Contains(b, "only a"), "b's line only in b");
+    Check(Contains(a, "[Engine] both") && Contains(b, "[Engine] both"), "a line without a stream in both");
+    Check(Contains(a, "unknown stream") && Contains(b, "unknown stream"), "an unknown stream's line in both");
+    Check(!Contains(a, "after a closed") && Contains(b, "after a closed"), "a closed log gets nothing more");
+}
+
 void LogClosesBeforeDelete()
 {
     TempFolder temp;
@@ -816,9 +844,9 @@ void LogClosesBeforeDelete()
     fs::create_directories(folder);
 
     Logger logger;
-    logger.Open(folder / "mango.log", {"header"});
+    logger.Open("s", folder / "mango.log", {"header"});
     logger.Write(LogLevel::Info, "Stream", "stopped");
-    logger.Close();
+    logger.Close("s");
 
     Check(Contains(ReadLines(folder / "mango.log"), "[Stream] stopped"), "lines before Close are written");
 
@@ -965,6 +993,102 @@ void SessionIdleBackstop()
 }
 }  // namespace
 
+// ---- Stream folders --------------------------------------------------------
+
+void StreamFolderNames()
+{
+    using StreamFolders::DeviceFolderName;
+    Check(DeviceFolderName({.kind = "chromecast", .id = "a1b2c3d4e5", .name = "Living Room TV"}) == "Living Room TV",
+        "Chromecast: its name");
+    Check(DeviceFolderName({.kind = "dlna", .id = "uuid:0ab1c2d3-ffff", .name = "Bravia"}) == "Bravia",
+        "DLNA TV played from Mango: its name");
+    Check(DeviceFolderName({.kind = "dlnaBrowse", .id = "10.0.0.7"}) == "DLNA - 10.0.0.7", "a browsing TV by IP");
+    Check(DeviceFolderName({.kind = "local"}) == "This computer", "the app's own player");
+    Check(DeviceFolderName({.kind = "remote", .id = "f00dcafe99", .name = "Office Mac"}) == "Remote - Office Mac",
+        "a paired Mango");
+    Check(DeviceFolderName({.kind = "remote", .id = "f00dcafe99", .name = ""}) == "Remote - Other",
+        "a paired Mango without a name");
+    Check(DeviceFolderName({}) == "Other", "unknown device");
+    Check(DeviceFolderName({.kind = "chromecast", .id = "", .name = ""}) == "Other", "no name");
+    Check(DeviceFolderName({.kind = "chromecast", .id = "", .name = " .. "}) == "Other", "only spaces and dots");
+    Check(DeviceFolderName({.kind = "chromecast", .id = "", .name = "a/b\\c:d*e?f\"g<h>i|j"}) ==
+              "a_b_c_d_e_f_g_h_i_j",
+        "reserved characters replaced");
+    Check(DeviceFolderName({.kind = "chromecast", .id = "", .name = "TV\nRoom"}) == "TV_Room",
+        "control characters replaced");
+    Check(DeviceFolderName({.kind = "chromecast", .id = "", .name = "CON"}) == "_CON", "Windows reserved name");
+    Check(DeviceFolderName({.kind = "chromecast", .id = "", .name = "com1.tv"}) == "_com1.tv",
+        "reserved name with an extension");
+    Check(DeviceFolderName({.kind = "chromecast", .id = "", .name = "TV."}) == "TV", "trailing dot dropped");
+    Check(DeviceFolderName({.kind = "chromecast", .id = "", .name = "  TV  "}) == "TV", "spaces trimmed");
+
+    std::string cyrillic;
+    for (int i = 0; i < 40; ++i)
+    {
+        cyrillic += "\xD0\x96";  // Ж, 2 bytes
+    }
+    const auto cut = DeviceFolderName({.kind = "chromecast", .id = "abcdef12", .name = cyrillic});
+    Check(cut.size() <= 60 && cut.size() % 2 == 0, "a long name is cut on a UTF-8 character boundary");
+}
+
+void StreamFolderKeepsOnlyLogs()
+{
+    TempFolder temp;
+    const auto folder = temp.path / "TV (abc)" / "hash";
+    fs::create_directories(folder / "subtitles");
+    for (const auto* name : {"mango.log", "ffmpeg.log", "manifest.mpd", "chunk-1.m4s"})
+    {
+        std::ofstream(folder / name) << "x";
+    }
+    std::ofstream(folder / "subtitles" / "1.vtt") << "x";
+
+    StreamFolders::KeepOnlyLogs(folder);
+    std::vector<std::string> left;
+    for (const auto& entry : fs::directory_iterator(folder))
+    {
+        left.push_back(entry.path().filename().string());
+    }
+    std::ranges::sort(left);
+    Check(left == std::vector<std::string>{"ffmpeg.log", "mango.log"}, "only the logs are left");
+    StreamFolders::KeepOnlyLogs(temp.path / "missing");  // no throw
+}
+
+bool Lists(const std::vector<fs::path>& paths, const fs::path& path) { return std::ranges::contains(paths, path); }
+
+void StreamFolderCleanUpPlan()
+{
+    TempFolder temp;
+    const std::string hashA(64, 'a');
+    const std::string hashB(64, 'b');
+    fs::create_directories(temp.path / hashA);
+    fs::create_directories(temp.path / hashB);
+    std::ofstream(temp.path / std::string(64, 'c')) << "a file, not a folder";
+
+    // Living Room: one running, one stopped. Bedroom: two stopped.
+    const auto tv = temp.path / "Living Room TV";
+    const auto bedroom = temp.path / "Bedroom TV";
+    for (const auto& folder : {tv / "run", tv / "old", bedroom / "older", bedroom / "newer"})
+    {
+        fs::create_directories(folder);
+    }
+    fs::last_write_time(bedroom / "older", fs::file_time_type::clock::now() - std::chrono::hours(1));
+
+    const auto plan = StreamFolders::PlanCleanup(temp.path, {temp.path / hashB, tv / "run"});
+    Check(Lists(plan.remove, temp.path / hashA) && !Lists(plan.remove, temp.path / hashB),
+        "an old-layout folder goes unless it runs");
+    Check(Lists(plan.remove, tv / "old") && !Lists(plan.remove, tv / "run") && !Lists(plan.keepOnlyLogs, tv / "run"),
+        "a device with a running stream loses its stopped ones");
+    Check(Lists(plan.keepOnlyLogs, bedroom / "newer") && Lists(plan.remove, bedroom / "older"),
+        "a device without one keeps its newest stopped stream's logs");
+    Check(plan.remove.size() == 3 && plan.keepOnlyLogs.size() == 1, "device folders and files stay");
+
+    StreamFolders::CleanUp(plan);
+    Check(!fs::exists(temp.path / hashA) && !fs::exists(tv / "old") && !fs::exists(bedroom / "older"),
+        "the clean-up deletes them");
+    Check(fs::exists(tv / "run") && fs::exists(bedroom / "newer") && fs::exists(temp.path / std::string(64, 'c')),
+        "and nothing else");
+}
+
 // ./MangoTests [text]: only the tests whose name contains text.
 // library_folders.json: "folderId", and "id" from before it still read.
 void LibraryFolderJson()
@@ -985,6 +1109,11 @@ void LibraryFolderJson()
 int main(int argc, char** argv)
 {
     const std::string filter = argc > 1 ? argv[1] : "";
+
+    // Never the user's own app data: settings, state and stream folders
+    // land in a temp folder (see StreamManagerTests.cpp).
+    const TempFolder dataFolder;
+    File::SetApplicationDataPath(dataFolder.path);
 
     std::vector<TestCase> tests = {
         {"StreamTarget equality", TargetEquality},
@@ -1013,7 +1142,11 @@ int main(int argc, char** argv)
         {"log level filtering", LogLevelFiltering},
         {"log size cap", LogSizeCap},
         {"log carry-over", LogCarryOver},
+        {"log per stream", LogPerStream},
         {"log closes before delete", LogClosesBeforeDelete},
+        {"stream folder names", StreamFolderNames},
+        {"stream folder keeps only logs", StreamFolderKeepsOnlyLogs},
+        {"stream folder clean-up plan", StreamFolderCleanUpPlan},
         {"request guard path segments", SafePathSegments},
         {"request guard hosts", AllowedHosts},
         {"stream ID generation", StreamIdGeneration},
@@ -1032,6 +1165,7 @@ int main(int argc, char** argv)
     std::ranges::move(FFmpegInstallTestCases(), std::back_inserter(tests));
     std::ranges::move(EncoderOptionTestCases(), std::back_inserter(tests));
     std::ranges::move(DlnaTestCases(), std::back_inserter(tests));
+    std::ranges::move(StreamManagerTestCases(), std::back_inserter(tests));
 #if defined(__linux__)
     std::ranges::move(ControlTestCases(), std::back_inserter(tests));
 #endif

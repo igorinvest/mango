@@ -10,8 +10,8 @@
 namespace mango
 {
 
-// The library grid's sections and their order, as both apps drew them
-// (see docs/implemented/add-folder-scope.md): "Added Manually" first, then
+// The library grid's sections and their order, as both apps drew them:
+// "Added Manually" first, then
 // each added folder in tree order — a folder's own videos, then its
 // subfolders, each followed by its own — then one section per paired
 // device whose library this one shows (see LibraryEntry::remotePeerId),

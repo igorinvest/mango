@@ -413,7 +413,8 @@ struct ConvertingHost final : RemoteHost
 {
     std::vector<mango::LibraryEntry> SharedLibrary() override { return {}; }
     std::optional<std::filesystem::path> CoverFile(const std::string&) override { return std::nullopt; }
-    HostedStream StartStream(const std::string& fastHash, const TrackRequest&, const StreamTarget&) override
+    HostedStream StartStream(
+        const std::string& fastHash, const TrackRequest&, const StreamTarget&, const StreamDevice&) override
     {
         {
             std::lock_guard lock(mutex);
@@ -426,19 +427,19 @@ struct ConvertingHost final : RemoteHost
     }
     std::optional<std::string> ServerUrl() override { return "http://127.0.0.1:1"; }
     bool WriteDirectProbe(const std::string&, const std::string&) override { return false; }
-    std::string CurrentStreamFastHash() override
+    std::string CurrentStreamFastHash(const std::string&) override
     {
         std::lock_guard lock(mutex);
         return current;
     }
-    mango::TranscodeStatus CurrentTranscode() override
+    mango::TranscodeStatus CurrentTranscode(const std::string& peerId) override
     {
-        return {.fastHash = CurrentStreamFastHash(), .percent = percent.load(), .error = {}};
+        return {.fastHash = CurrentStreamFastHash(peerId), .percent = percent.load(), .error = {}};
     }
     std::string Title(const std::string& fastHash) override { return fastHash; }
     void PlaybackStarted(const std::string&, double) override {}
-    void ReportPlaybackProgress(const std::string&, double, int, int) override {}
-    void PlaybackEnded(const std::string&) override {}
+    void ReportPlaybackProgress(const std::string&, const std::string&, double, int, int) override {}
+    void PlaybackEnded(const std::string&, const std::string&) override {}
 
     std::mutex mutex;
     std::string current;

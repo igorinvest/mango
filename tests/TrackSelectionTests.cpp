@@ -1,4 +1,4 @@
-// Track selection (docs/scope/track-selection-scope.md, Testing): the pure
+// Track selection: the pure
 // TrackSelector rule by rule, the language table and the folder memory.
 
 #include <filesystem>

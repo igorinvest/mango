@@ -13,17 +13,6 @@ FileRecord::FileRecord(
 {
 }
 
-std::filesystem::path FileRecord::getStreamFolder() const
-{
-    return File::getApplicationDataPath() /
-           Settings::GetStringSetting("streamsFolder").value_or("streams") / fastHash;
-}
-
-bool FileRecord::deleteStreamFolder() const
-{
-       return File::RemoveDirectoryPath(getStreamFolder());
-}
-
 std::filesystem::path FileRecord::getMetadataFolder() const
 {
     return File::getApplicationDataPath() /

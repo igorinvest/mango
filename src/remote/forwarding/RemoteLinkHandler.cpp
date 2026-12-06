@@ -282,7 +282,8 @@ void RemoteLinkHandler::Handle(const httplib::Request& request, httplib::Respons
 
     if (path.starts_with("/stream/"))
     {
-        StreamActivity::NoteRequest();
+        // The relay for this Mango's own app, playing a paired Mango's video.
+        StreamActivity::NoteRequest(StreamOwner::App());
     }
 
     auto exchange = client->Start(MakeRequest(request, path));

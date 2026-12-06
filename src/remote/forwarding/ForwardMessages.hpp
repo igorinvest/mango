@@ -11,8 +11,7 @@
 #include <glaze/glaze.hpp>
 
 // The HTTP forwarding protocol between B (the TV side) and A (the library
-// side), step 5 of docs/scope/hybrid_streaming_architecture.md. Every frame
-// is one binary data channel message:
+// side). Every frame is one binary data channel message:
 //
 //   [type: 1 byte][exchange ID: 4 bytes, big endian][body]
 //

@@ -27,8 +27,7 @@ namespace mango::remote
 // offers to every source and keeps the links up, and over them loads the
 // sources' libraries, forwards the TV's requests (ForwardingClient) and
 // starts remote streams (RemotePlayback). Shares nothing with
-// RemoteHostModule but the identity and the signaling socket (see
-// docs/scope/two-way-remote-scope.md).
+// RemoteHostModule but the identity and the signaling socket.
 //
 // Lives on the remote thread, except the "any thread" methods. The
 // libraries and playback live as long as this, so the engine's threads can
@@ -54,8 +53,8 @@ class RemoteClientModule final : public SignalingModule
 
     [[nodiscard]] RemotePlayback& Playback() { return m_playback; }
 
-    // Pushing: this device's session, which plays what a source pushes
-    // (see docs/scope/peer-push-scope.md). Before Start.
+    // Pushing: this device's session, which plays what a source pushes.
+    // Before Start.
     void SetPushPlayer(std::shared_ptr<PushPlayer> player) { m_receiver.SetPlayer(std::move(player)); }
 
     // ---- On the thread

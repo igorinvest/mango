@@ -78,6 +78,12 @@ std::optional<PeerReceiver::TargetId> PeerReceiver::Parse(const std::string& rec
     return TargetId{receiverId.substr(kPrefix.size(), kPeerIdLength), receiverId.substr(kPrefix.size() + kPeerIdLength + 1)};
 }
 
+std::optional<std::string> PeerReceiver::PeerIdOf(const std::string& receiverId)
+{
+    const auto id = Parse(receiverId);
+    return id ? std::optional(id->peerId) : std::nullopt;
+}
+
 remote::RemoteCore& PeerReceiver::Remote() { return m_engine.GetRemote().Core(); }
 
 bool PeerReceiver::IsUp(const std::string& peerId)

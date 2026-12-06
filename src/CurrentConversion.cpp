@@ -26,7 +26,7 @@ TranscodeStatus CurrentConversion::Status() const
     const auto entryId = RemoteEntry();
     if (entryId.empty())
     {
-        return LocalStatus();
+        return LocalStatus(StreamOwner::App());
     }
     const auto status = m_remoteStatus ? m_remoteStatus(entryId) : std::nullopt;
     return status.value_or(TranscodeStatus{});
@@ -38,25 +38,25 @@ bool CurrentConversion::IsReady() const
     return Status().percent >= StreamStartDelaySetting::ReadyPercent();
 }
 
-TranscodeStatus CurrentConversion::LocalStatus()
+TranscodeStatus CurrentConversion::LocalStatus(const StreamOwner& owner)
 {
     TranscodeStatus status;
     auto& manager = StreamManager::GetInstance();
-    const auto record = manager.GetCurrentFileRecord();
-    if (!record)
+    const auto stream = manager.GetStream(owner);
+    if (!stream)
     {
         return status;
     }
 
-    if (const auto percent = manager.GetTranscodeProgressPercent())
+    if (const auto percent = manager.GetTranscodeProgressPercent(owner))
     {
-        status.fastHash = record->fastHash;
+        status.fastHash = stream->record.fastHash;
         status.percent = *percent;
     }
-    else if (const auto error = manager.GetCurrentConversionError())
+    else if (stream->error)
     {
-        status.fastHash = record->fastHash;
-        status.error = ConversionErrors::ToString(*error);
+        status.fastHash = stream->record.fastHash;
+        status.error = ConversionErrors::ToString(*stream->error);
     }
     return status;
 }

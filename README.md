@@ -122,6 +122,9 @@ from the release, then:
   MPEG-4 and more; AAC, AC-3, E-AC-3, DTS, FLAC, Opus, MP3 and more. What your TV plays is
   streamed as-is; everything else is converted on the fly (see
   [Transcoding settings](#transcoding-settings)).
+- **HDR:** an HDR video your TV can play as-is is streamed untouched, so it plays in HDR on an
+  HDR TV. For 4K HDR files, which are usually HEVC, tick HEVC in Supported Formats and set Target
+  Quality to 4K, so they aren't converted.
 - **Subtitles:** text tracks built into the file (SRT, ASS/SSA, WebVTT, mov_text) and external
   `.srt`, `.vtt`, `.ass` and `.ssa` files are converted to WebVTT for the TV. Image-based
   subtitles (Blu-ray PGS, DVD and DVB) can't be shown and are left out of the subtitle menu.
@@ -213,7 +216,8 @@ works with them in two ways, kept deliberately simple: a TV either plays the str
 - Seeking from Mango restarts the stream at the new position, with a short black screen.
 - Videos started from the TV always start from the beginning, don't show in Mango's Now Playing
   bar and don't update your resume positions.
-- One video at a time: starting one on the TV stops whatever else Mango is streaming.
+- One video per TV: starting another on the same TV stops the first. Mango's own playback and
+  paired Mangos keep playing.
 - Paired Mangos' libraries aren't shared with the TV.
 - Video the TV can't take as-is is converted to H.264 up to 1080p, with AAC or AC-3 audio. There's
   no Supported Formats tab for DLNA: the `progressive` profile in
@@ -303,16 +307,16 @@ app), Mango keeps its configuration in JSON files you can edit by hand: see
 
 ## Limitations
 
-- **One video at a time.** Mango converts and streams a single video at a time. Starting another
-  one stops the video that's playing, without asking, whoever starts it: you in the app, a
-  paired Mango playing your library, or a TV browsing it over DLNA. Two TVs can't play different
-  videos at the same time.
-- **Paired Mangos share that one stream.** When a client plays your library, your computer does
-  the conversion, so it stops whatever your own TV is playing from Mango, and the other way
-  round.
-- **Only the current video is kept.** The converted video is written to disk while it plays (in
-  the logs folder, next to the settings) and deleted when another video starts. Playing the
-  earlier video again converts it again. A long conversion can take several gigabytes.
+- **One video per app.** Starting another video from the app stops the one it was playing, without
+  asking, even on another TV. But each paired Mango playing your library and each TV browsing it
+  over DLNA has its own video, playing at the same time as yours: none of them stops the others.
+  Each conversion adds CPU or GPU load. Settings → General → **One video at a time** brings back
+  a single video for everyone: starting one stops every other.
+- **Converted videos take disk space.** The converted video is written to disk while it plays (in
+  the logs folder, in a folder for each TV) and kept while it's the latest one of the app, a
+  paired Mango or a browsing TV, so replaying it is instant. It's deleted, keeping its logs, once
+  that one starts another video, after a week nobody watched it, and when Mango quits. A long
+  conversion can take several gigabytes.
 - **Same network.** Chromecast and DLNA TVs are found only on the computer's own network: not
   from a guest network, another VLAN or subnet, or a Wi-Fi with client isolation. To play from
   elsewhere, use [Remote streaming](#remote-streaming).
@@ -321,6 +325,9 @@ app), Mango keeps its configuration in JSON files you can edit by hand: see
 - **Converted video is H.264.** A video your TV can't play as-is (HEVC, VP9 and so on, when they
   aren't ticked in Supported Formats) is converted to H.264. Audio it can't play is converted to
   AAC.
+- **Converted HDR looks washed out.** Conversion makes standard (SDR) video without adjusting
+  HDR's colors and brightness, so a converted HDR video looks pale. HDR stays HDR only when it's
+  streamed as-is (see [Supported formats](#supported-formats)).
 - **No image-based subtitles.** Blu-ray PGS, DVD and DVB subtitles can't be shown.
 - **Platforms.** The macOS app runs on Apple silicon Macs only. Windows and Linux builds are for
   x64; there's no ARM build yet.

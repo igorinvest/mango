@@ -55,6 +55,17 @@
             }
         },
         {
+            "name": "macos-no-conversion",
+            "displayName": "macOS arm64 Debug without conversion (MANGO_CONVERSION=OFF), to check the engine iPhone and Apple TV get",
+            "inherits": "macos-clang-base",
+            "binaryDir": "${sourceDir}/build-no-conversion",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "MANGO_CONVERSION": "OFF",
+                "MANGO_BUILD_TESTS": "OFF"
+            }
+        },
+        {
             "name": "windows-clangcl",
             "displayName": "Windows Clang-cl (C++23), x64",
             "generator": "Visual Studio 18 2026",
@@ -157,6 +168,10 @@
         {
             "name": "macos-desktop-dev",
             "configurePreset": "macos-desktop-dev"
+        },
+        {
+            "name": "macos-no-conversion",
+            "configurePreset": "macos-no-conversion"
         },
         {
             "name": "windows-clangcl-x64-debug",

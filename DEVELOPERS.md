@@ -44,6 +44,8 @@ Linux: see [LINUX.md](LINUX.md).
 
 The build copies `ffmpeg` and `ffprobe` (and on Windows their DLLs) next to the executable. The bundled ffmpeg is LGPL only (`packaging/check-ffmpeg-license.sh <ffmpeg>` checks it). On Linux, Mango can also use the system ffmpeg, or build without the bundled one (`MANGO_BUNDLE_FFMPEG=OFF`, Linux only); see [LINUX.md](LINUX.md). Without any ffmpeg, Mango still starts and says so (the `ffmpegMissing` notice), and streams fail with `ffmpegMissing`.
 
+`MANGO_CONVERSION=OFF` builds an engine that never converts, for devices that only play what another Mango serves (the iPhone and Apple TV apps): no ffmpeg, no ffprobe, nothing that starts a process. Pairing, the peer link, forwarding and the HTTP server work as before; nothing can be added to its library. The `macos-no-conversion` preset builds it on a Mac, into `build-no-conversion/`. The tests need conversion, so `MANGO_BUILD_TESTS` can't be on with it.
+
 Remote streaming needs a signaling server (`signal/`). Pass its address at configure time, `-DMANGO_SIGNALING_URL=wss://signal.example.com/v1`, or set `remoteSignalingUrl` in settings.json, which wins. Without either, remote streaming stays disconnected.
 
 ## Tests

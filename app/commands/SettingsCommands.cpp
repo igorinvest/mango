@@ -47,6 +47,8 @@ void PrintSettings(const CommandContext& context, Output& out)
     out.Print("  mode      {}   (automatic, forceCopy, forceDecode)", engine.GetVideoTranscodeMode());
     out.Print("  listen    {}   (streaming: port open only while streaming, always)", ListenMode(engine));
     const auto settings = Settings(context);
+    out.Print("  onevideo  {}   (on, off: a new video stops every other, a paired Mango's too)",
+        OnOff(settings.oneStreamAtATime));
     out.Print("  dlna      {}   (on, off: share the library with TVs over DLNA)", OnOff(settings.dlnaServerEnabled));
     out.Print("  chromecasts {} (on, off: look for Chromecasts to play on)", OnOff(settings.searchChromecast));
     out.Print("  dlnatvs   {}   (on, off: look for DLNA TVs to play on)", OnOff(settings.searchDlna));
@@ -115,6 +117,17 @@ bool SetDlna(CommandContext& context, const std::string& value)
     return true;
 }
 
+bool SetOneVideo(CommandContext& context, const std::string& value)
+{
+    const auto enabled = ParseBool(value);
+    if (!enabled)
+    {
+        return false;
+    }
+    context.session().SetOneStreamAtATime(*enabled);
+    return true;
+}
+
 bool SetDebugLog(CommandContext& context, const std::string& value)
 {
     const auto enabled = ParseBool(value);
@@ -131,7 +144,8 @@ void Set(CommandContext& context, const Args& args)
     if (args.size() != 2)
     {
         context.out().Print(
-            "Usage: set quality|mode|listen|dlna|chromecasts|dlnatvs|debuglog <value>  (`settings` shows the values)");
+            "Usage: set quality|mode|listen|onevideo|dlna|chromecasts|dlnatvs|debuglog <value>  (`settings` shows the "
+            "values)");
         return;
     }
 
@@ -141,6 +155,11 @@ void Set(CommandContext& context, const Args& args)
     if (name == "debuglog")
     {
         context.out().Print("{}", SetDebugLog(context, value) ? "Saved. Applies at the next launch." : "Unknown value.");
+        return;
+    }
+    if (name == "onevideo")
+    {
+        context.out().Print("{}", SetOneVideo(context, value) ? "Saved. Applies to the next stream." : "Unknown value.");
         return;
     }
     if (name == "dlna")

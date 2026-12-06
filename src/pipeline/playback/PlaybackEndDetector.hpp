@@ -2,6 +2,7 @@
 
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 
 // What a player said about the media it was playing — player-neutral, so
@@ -80,7 +81,8 @@ class PlaybackEndDetector
     static PlayerEnd FromLocalEnd(const std::string& endReason, double positionSeconds);
 
     // The app's Stop button: whatever the player says next about fastHash
-    // is Stopped, until BeginSession.
+    // is Stopped, until BeginSession. Marks are per video: streams of
+    // several owners play at once (see StreamOwner).
     void NotifyStoppedByUser(const std::string& fastHash);
 
     // A new stream of fastHash is starting — forgets its Stop mark.
@@ -99,6 +101,6 @@ class PlaybackEndDetector
         const std::string& fastHash, const PlayerEnd& end, PlaybackEndKind kind, const std::string& inputs) const;
 
     mutable std::mutex m_mutex;
-    std::optional<std::string> m_stoppedByUserFastHash;
+    std::set<std::string> m_stoppedByUser;
     mutable std::optional<std::string> m_lastLoggedVerdict;
 };

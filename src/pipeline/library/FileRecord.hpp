@@ -94,14 +94,10 @@ class FileRecord
     // Конструктор по умолчанию генерируется автоматически
     FileRecord() = default;
 
-    std::filesystem::path getStreamFolder() const;
-
-    bool deleteStreamFolder() const;
-
     // This file's persistent per-file storage folder - holds metadata.json
     // (see getMetadataFilePath) and, if extracted, this file's cover image
-    // (see coverFileName). Unlike getStreamFolder(), never deleted when a
-    // new stream is initiated (see StreamManager).
+    // (see coverFileName). Unlike a stream's folder (see StreamFolders),
+    // never deleted when a new stream is initiated.
     std::filesystem::path getMetadataFolder() const;
 
     // Path to this file's raw `ffprobe -show_format -show_streams` JSON

@@ -1,5 +1,4 @@
-// Remote streaming on one network: direct playback's path choice
-// (docs/scope/direct-lan-playback-scope.md).
+// Remote streaming on one network: direct playback's path choice.
 
 #include <algorithm>
 #include <chrono>

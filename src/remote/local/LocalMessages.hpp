@@ -29,7 +29,7 @@ struct LocalSignal
 // its publicKey and nonce, name, kind), "reveal" (the picking side's
 // publicKey and nonce), "confirm" (the user pressed Pair) or "cancel".
 // direction: "play" (the picking side plays the other's library) or
-// "share" (it shares its own). kind: "mac", "pc", "linux" or "tv".
+// "share" (it shares its own). kind: "mac", "pc", "linux", "phone" or "tv".
 struct LanPairMessage
 {
     std::string type = "lanPair";

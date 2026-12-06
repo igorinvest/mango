@@ -5,7 +5,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <string>
 
 #include "../../session/CastWorker.hpp"
@@ -34,9 +33,12 @@ class RemoteSource
         // Sends text to peerId's link.
         std::function<void(const std::string& peerId, const std::string& text)> send;
 
-        // "remoteStreamStarted" or "streamStoppedByPeer", with the file's
-        // title.
+        // "remoteStreamStarted", with the file's title. A peer's stream
+        // never stops this side's own (see StreamOwner).
         std::function<void(const std::string& code, const std::string& peerId, const std::string& file)> onNotice;
+
+        // The peer's name, for its stream's folder. On the remote thread.
+        std::function<std::string(const std::string& peerId)> nameOf;
     };
 
     RemoteSource(SessionThread& thread, Callbacks callbacks);
@@ -57,7 +59,7 @@ class RemoteSource
 
    private:
     void Initiate(const std::string& peerId, const InitiateRequest& request);
-    [[nodiscard]] InitiateResult Start(RemoteHost& host, const InitiateRequest& request);
+    [[nodiscard]] InitiateResult Start(RemoteHost& host, const InitiateRequest& request, const StreamDevice& device);
     static void OfferDirect(RemoteHost& host, const StreamInitiation& initiation, InitiateResult& result);
     void OnStarted(const std::string& peerId, const std::string& fastHash, const std::string& previous,
         const InitiateResult& result);
@@ -91,9 +93,6 @@ class RemoteSource
 
     mutable std::mutex m_hostMutex;
     std::shared_ptr<RemoteHost> m_host;
-
-    // Files a peer started: replacing one of them isn't "stopped by peer".
-    std::set<std::string> m_remoteFiles;
 
     // By peer id; one stream each, the last it started.
     std::map<std::string, PeerStream> m_peerStreams;

@@ -36,8 +36,15 @@ public:
     static std::optional<std::vector<char>> ReadChunk(
         const std::filesystem::path& filePath, std::streamsize offset, std::streamsize chunkSize);
 
-    //static const std::filesystem::path& getApplicationDataPath();
+    // The app data folder: settings, library, remote identity and peers.
+    // The one SetApplicationDataPath gave, else the platform's default.
     [[nodiscard]] static const std::filesystem::path& getApplicationDataPath();
+
+    // Puts the app data folder at path instead of the platform's default,
+    // for an app that knows where its data belongs (iOS and tvOS). Call
+    // before anything reads getApplicationDataPath(); later calls change
+    // nothing.
+    static void SetApplicationDataPath(const std::filesystem::path& path);
 
     static bool Exists(const std::filesystem::path& path);
     static std::string ToUtf8(const std::filesystem::path& path);
@@ -57,4 +64,5 @@ public:
     static constexpr const char *kApplicationName = "Mango";
 
     static std::filesystem::path calculateApplicationDataPath();
+    static std::filesystem::path& applicationDataPathOverride();
 };

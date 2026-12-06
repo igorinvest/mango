@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <future>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -26,17 +27,24 @@ constexpr auto kTempSuffix = ".tmp";
 // ever takes stateMutex below, never this one.
 std::mutex controlMutex;
 
-// Guards the fields below; signalled through finished whenever an
-// extraction exits.
+// Guards runningFolders; signalled through finished whenever an
+// extraction exits. One extraction per stream folder: streams of different
+// owners extract side by side.
 std::mutex stateMutex;
 std::condition_variable finished;
-bool running = false;
-std::string runningFastHash;
+std::set<std::filesystem::path> runningFolders;
 
-// Only ever replaced or stopped under controlMutex, and never touched from
-// the process's own exit callback (destroying it there would join its own
-// monitor thread).
-std::shared_ptr<MediaJob> process;
+// By stream folder. Only ever replaced or stopped under controlMutex, and
+// never touched from the process's own exit callback (destroying it there
+// would join its own monitor thread). A finished one stays until its
+// folder's next extraction or Cancel.
+std::map<std::filesystem::path, std::shared_ptr<MediaJob>> processes;
+
+bool IsRunning(const std::filesystem::path& streamFolder)
+{
+    std::lock_guard lock(stateMutex);
+    return runningFolders.contains(streamFolder);
+}
 
 // External file conversions (see ConvertExternal). conversionMutex makes
 // them run one at a time; externalMutex guards the rest and is never held
@@ -44,6 +52,7 @@ std::shared_ptr<MediaJob> process;
 std::mutex conversionMutex;
 std::mutex externalMutex;
 std::shared_ptr<MediaJob> externalProcess;
+std::filesystem::path externalFolder;
 // Bumped by every Cancel(), so a conversion can tell being stopped from
 // failing.
 std::uint64_t cancelGeneration = 0;
@@ -58,50 +67,50 @@ std::string BrokenKey(const ExternalSubtitle& subtitle)
 }
 }  // namespace
 
-void SubtitleExtractor::ExtractAll(const FileRecord& fileRecord)
+void SubtitleExtractor::ExtractAll(const FileRecord& fileRecord, const std::filesystem::path& streamFolder)
 {
-    ExtractBuiltInTracks(fileRecord);
-    ExtractExternalTracks(fileRecord);
+    ExtractBuiltInTracks(fileRecord, streamFolder);
+    ExtractExternalTracks(fileRecord, streamFolder);
 }
 
-void SubtitleExtractor::ExtractBuiltInTracks(const FileRecord& fileRecord)
+void SubtitleExtractor::ExtractBuiltInTracks(const FileRecord& fileRecord, const std::filesystem::path& streamFolder)
 {
-    if (!EnsureExtractionRunning(fileRecord))
+    if (!EnsureExtractionRunning(fileRecord, streamFolder))
     {
         return;
     }
 
     std::unique_lock lock(stateMutex);
-    finished.wait(lock, [&] { return !running || runningFastHash != fileRecord.fastHash; });
+    finished.wait(lock, [&] { return !runningFolders.contains(streamFolder); });
 }
 
-void SubtitleExtractor::ExtractAllInBackground(const FileRecord& fileRecord)
+void SubtitleExtractor::ExtractAllInBackground(const FileRecord& fileRecord, const std::filesystem::path& streamFolder)
 {
-    EnsureExtractionRunning(fileRecord);
+    EnsureExtractionRunning(fileRecord, streamFolder);
 }
 
-void SubtitleExtractor::ExtractExternalTracks(const FileRecord& fileRecord)
+void SubtitleExtractor::ExtractExternalTracks(const FileRecord& fileRecord, const std::filesystem::path& streamFolder)
 {
     for (const auto& subtitle : fileRecord.externalSubtitles)
     {
         if (CanExtractExternal(subtitle))
         {
-            ConvertExternal(fileRecord, subtitle);
+            ConvertExternal(fileRecord, streamFolder, subtitle);
         }
     }
 }
 
-void SubtitleExtractor::Cancel()
+void SubtitleExtractor::Cancel(const std::filesystem::path& streamFolder)
 {
-    CancelExternal();
+    CancelExternal(streamFolder);
 
     std::lock_guard controlLock(controlMutex);
-    CancelLocked();
+    CancelLocked(streamFolder);
 }
 
-bool SubtitleExtractor::IsExtracted(const FileRecord& fileRecord, int subtitleTrackIndex)
+bool SubtitleExtractor::IsExtracted(const std::filesystem::path& streamFolder, int subtitleTrackIndex)
 {
-    return File::Exists(OutputPath(fileRecord.getStreamFolder(), subtitleTrackIndex));
+    return File::Exists(OutputPath(streamFolder, subtitleTrackIndex));
 }
 
 bool SubtitleExtractor::CanExtract(const FileRecord& fileRecord, int subtitleTrackIndex)
@@ -116,9 +125,10 @@ bool SubtitleExtractor::CanExtract(const FileRecord& fileRecord, int subtitleTra
         { return track.index == subtitleTrackIndex && IsTextCodec(track.codec); });
 }
 
-bool SubtitleExtractor::WaitUntilExtracted(const FileRecord& fileRecord, int subtitleTrackIndex)
+bool SubtitleExtractor::WaitUntilExtracted(
+    const FileRecord& fileRecord, const std::filesystem::path& streamFolder, int subtitleTrackIndex)
 {
-    if (IsExtracted(fileRecord, subtitleTrackIndex))
+    if (IsExtracted(streamFolder, subtitleTrackIndex))
     {
         return true;
     }
@@ -129,25 +139,24 @@ bool SubtitleExtractor::WaitUntilExtracted(const FileRecord& fileRecord, int sub
 
     if (const auto* external = fileRecord.FindExternalSubtitle(subtitleTrackIndex))
     {
-        return ConvertExternal(fileRecord, *external);
+        return ConvertExternal(fileRecord, streamFolder, *external);
     }
 
-    ExtractBuiltInTracks(fileRecord);
-    return IsExtracted(fileRecord, subtitleTrackIndex);
+    ExtractBuiltInTracks(fileRecord, streamFolder);
+    return IsExtracted(streamFolder, subtitleTrackIndex);
 }
 
 bool SubtitleExtractor::ConvertExternal(
-    const FileRecord& fileRecord, const ExternalSubtitle& subtitle)
+    const FileRecord& fileRecord, const std::filesystem::path& streamFolder, const ExternalSubtitle& subtitle)
 {
     std::lock_guard serial(conversionMutex);
 
     // Another request may have converted it while this one waited.
-    if (IsExtracted(fileRecord, subtitle.index))
+    if (IsExtracted(streamFolder, subtitle.index))
     {
         return true;
     }
 
-    const auto streamFolder = fileRecord.getStreamFolder();
     if (IsBroken(subtitle) || !File::CreateDirectoryPath(streamFolder))
     {
         return false;
@@ -163,7 +172,7 @@ bool SubtitleExtractor::ConvertExternal(
     auto tempPath = OutputPath(streamFolder, subtitle.index);
     tempPath += kTempSuffix;
 
-    const auto result = RunExternalConversion(*inputPath, tempPath);
+    const auto result = RunExternalConversion(*inputPath, tempPath, streamFolder);
     PublishOutputs(streamFolder, {subtitle.index}, result.completed);
 
     if (!result.completed && !result.cancelled)
@@ -172,11 +181,11 @@ bool SubtitleExtractor::ConvertExternal(
         MarkBroken(subtitle);
     }
 
-    return IsExtracted(fileRecord, subtitle.index);
+    return IsExtracted(streamFolder, subtitle.index);
 }
 
-SubtitleExtractor::ExternalRunResult SubtitleExtractor::RunExternalConversion(
-    const std::filesystem::path& inputPath, const std::filesystem::path& tempPath)
+SubtitleExtractor::ExternalRunResult SubtitleExtractor::RunExternalConversion(const std::filesystem::path& inputPath,
+    const std::filesystem::path& tempPath, const std::filesystem::path& streamFolder)
 {
     auto exited = std::make_shared<std::promise<bool>>();
     auto completed = exited->get_future();
@@ -189,6 +198,7 @@ SubtitleExtractor::ExternalRunResult SubtitleExtractor::RunExternalConversion(
         running = MediaBackends::Get().StartSubtitleFileConversion(inputPath, tempPath,
             [exited](bool completedSuccessfully) { exited->set_value(completedSuccessfully); });
         externalProcess = running;
+        externalFolder = streamFolder;
     }
 
     if (!running)
@@ -208,11 +218,15 @@ SubtitleExtractor::ExternalRunResult SubtitleExtractor::RunExternalConversion(
     return result;
 }
 
-void SubtitleExtractor::CancelExternal()
+void SubtitleExtractor::CancelExternal(const std::filesystem::path& streamFolder)
 {
     std::shared_ptr<MediaJob> running;
     {
         std::lock_guard lock(externalMutex);
+        if (!externalProcess || externalFolder != streamFolder)
+        {
+            return;
+        }
         ++cancelGeneration;
         running = externalProcess;
     }
@@ -242,22 +256,18 @@ bool SubtitleExtractor::CanExtractExternal(const ExternalSubtitle& subtitle)
     return !IsBroken(subtitle) && File::Exists(File::FromUtf8(subtitle.path));
 }
 
-bool SubtitleExtractor::EnsureExtractionRunning(const FileRecord& fileRecord)
+bool SubtitleExtractor::EnsureExtractionRunning(const FileRecord& fileRecord, const std::filesystem::path& streamFolder)
 {
     std::lock_guard controlLock(controlMutex);
-
+    if (IsRunning(streamFolder))
     {
-        std::lock_guard lock(stateMutex);
-        if (running && runningFastHash == fileRecord.fastHash)
-        {
-            return true;
-        }
+        return true;
     }
 
-    CancelLocked();
+    // Finished: released here, never from its own exit callback.
+    processes.erase(streamFolder);
 
-    const auto tracks = MissingTextTracks(fileRecord);
-    const auto streamFolder = fileRecord.getStreamFolder();
+    const auto tracks = MissingTextTracks(fileRecord, streamFolder);
     if (tracks.empty() || !File::CreateDirectoryPath(streamFolder))
     {
         return false;
@@ -273,40 +283,45 @@ bool SubtitleExtractor::EnsureExtractionRunning(const FileRecord& fileRecord)
     // clears the flag again.
     {
         std::lock_guard lock(stateMutex);
-        running = true;
-        runningFastHash = fileRecord.fastHash;
+        runningFolders.insert(streamFolder);
     }
 
-    process = MediaBackends::Get().StartSubtitleExtraction(fileRecord, outputs,
-        [streamFolder, trackIndices](bool completedSuccessfully)
+    const auto markDone = [streamFolder]
+    {
+        std::lock_guard lock(stateMutex);
+        runningFolders.erase(streamFolder);
+        finished.notify_all();
+    };
+
+    auto process = MediaBackends::Get().StartSubtitleExtraction(fileRecord, outputs,
+        [streamFolder, trackIndices, markDone](bool completedSuccessfully)
         {
             PublishOutputs(streamFolder, trackIndices, completedSuccessfully);
-
-            std::lock_guard lock(stateMutex);
-            running = false;
-            finished.notify_all();
+            markDone();
         });
 
     if (!process)
     {
-        std::lock_guard lock(stateMutex);
-        running = false;
-        finished.notify_all();
+        markDone();
         return false;
     }
 
+    processes.insert_or_assign(streamFolder, std::move(process));
     return true;
 }
 
-void SubtitleExtractor::CancelLocked()
+void SubtitleExtractor::CancelLocked(const std::filesystem::path& streamFolder)
 {
-    if (process)
+    const auto found = processes.find(streamFolder);
+    if (found == processes.end())
     {
-        // Blocks until the exit callback has run, so the partial outputs
-        // are already discarded once this returns.
-        process->Stop();
-        process.reset();
+        return;
     }
+
+    // Blocks until the exit callback has run, so the partial outputs are
+    // already discarded once this returns.
+    found->second->Stop();
+    processes.erase(found);
 }
 
 bool SubtitleExtractor::IsTextCodec(const std::string& codec)
@@ -317,12 +332,13 @@ bool SubtitleExtractor::IsTextCodec(const std::string& codec)
     return std::ranges::find(kBitmapCodecs, codec) == kBitmapCodecs.end();
 }
 
-std::vector<SubtitleTrack> SubtitleExtractor::MissingTextTracks(const FileRecord& fileRecord)
+std::vector<SubtitleTrack> SubtitleExtractor::MissingTextTracks(
+    const FileRecord& fileRecord, const std::filesystem::path& streamFolder)
 {
     std::vector<SubtitleTrack> tracks;
     std::ranges::copy_if(fileRecord.mediaInfo.subtitles, std::back_inserter(tracks),
-        [&fileRecord](const SubtitleTrack& track)
-        { return IsTextCodec(track.codec) && !IsExtracted(fileRecord, track.index); });
+        [&streamFolder](const SubtitleTrack& track)
+        { return IsTextCodec(track.codec) && !IsExtracted(streamFolder, track.index); });
     return tracks;
 }
 

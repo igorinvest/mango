@@ -161,7 +161,7 @@ struct DevicesState
 // localStreamUrl: the HLS stream the app's own player plays, from
 // localStartSeconds. localPlaybackId changes with each new one, so the
 // player loads it even when it's the same file again. localFullScreen: a
-// paired Mango pushed it (see docs/scope/peer-push-scope.md), so the player
+// paired Mango pushed it, so the player
 // opens full screen on its own.
 //
 // shouldPreventSleep: something is being served or about to be; the app
@@ -217,6 +217,8 @@ struct SettingsState
     std::string encodingPreset = "1080p";
     bool autoplayNextInFolder = true;
     bool listenOnlyWhileStreaming = true;
+    // "One video at a time", see Engine::GetOneStreamAtATime.
+    bool oneStreamAtATime = false;
     // "Share library with TVs (DLNA)", see Engine::GetDlnaServerEnabled.
     bool dlnaServerEnabled = false;
     // What this Mango's own device list looks for (Session::
@@ -245,8 +247,7 @@ struct SettingsState
 // an error code). See NoticeCode in Notices.hpp for each code's params.
 using NoticeParams = std::map<std::string, std::string>;
 
-// One message for the user: an event, shown once (see
-// docs/scope/user-notifications-scope.md). severity is "info", "warning" or
+// One message for the user: an event, shown once. severity is "info", "warning" or
 // "error", from the catalog (Notices.hpp). fastHash is the file it's about,
 // "" for none. time is UTC, "2026-11-19T21:04:11Z". systemNotification: the
 // app may send it as a system notification while its window isn't active.

@@ -262,9 +262,22 @@ const std::filesystem::path& File::getApplicationDataPath()
     return working_dir;
 }
 
+void File::SetApplicationDataPath(const std::filesystem::path& path) { applicationDataPathOverride() = path; }
+
+fs::path& File::applicationDataPathOverride()
+{
+    static fs::path path;
+    return path;
+}
+
 fs::path File::calculateApplicationDataPath()
 {
-    fs::path path;
+    fs::path path = applicationDataPathOverride();
+    if (!path.empty())
+    {
+        fs::create_directories(path);
+        return path;
+    }
 
 #ifdef _WIN32
 
