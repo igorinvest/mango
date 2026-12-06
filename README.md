@@ -23,21 +23,28 @@ server platform, Mango is a lightweight alternative to Plex and Jellyfin:
   doesn't collect usage data or phone home: your library and what you watch stay on your
   computer and your local network. The only exception is remote streaming, which is off until
   you turn it on (see [Remote streaming](#remote-streaming)).
-- **Your library on another TV** — pair two Mangos with a QR code or link, and one plays the
-  other's videos on its own TV, at home or across the internet. No account, no port forwarding,
-  no certificates to set up.
+- **Lightweight native app** — a small C++ engine inside a real macOS/Windows app, not a
+  self-hosted server you have to babysit, so it starts instantly and stays out of the way.
+  Windows builds ship through the Microsoft Store with automatic updates; Mac App Store
+  distribution is coming soon.
 - **Native TV playback** — Mango casts straight into Chromecast's own built-in default player, so
   your TV shows a standard, native Cast experience instead of a custom branded receiver app.
+- **Converts only when it has to** — what your TV plays is streamed as-is, and the rest is
+  converted on the fly using your computer's hardware encoder (Apple, NVIDIA, Intel or AMD)
+  when there is one.
 - **Multitrack audio and subtitles** — pick any audio or subtitle track built into the file, or
   an external one sitting next to it (a separate dub `.mka`, an `.srt` in a `Subs` folder), and
   switch tracks mid-stream. Your preferred languages are picked automatically.
 - **Folders as playlists** — add a folder and play any video in it: when it ends, Mango plays
   the next one in the folder on the same TV, so a season of episodes plays through on its own.
-- **Lightweight and fast** — a small native C++ engine instead of the heavier server processes
-  behind Plex and Jellyfin, so it starts instantly and stays out of the way.
-- **A real native macOS/Windows app** — not a self-hosted server you have to babysit. Windows
-  builds ship through the Microsoft Store with automatic updates; Mac App Store distribution is
-  coming soon.
+- **Works without a Chromecast** — most smart TVs speak DLNA. Mango can send a video to them, or
+  show up as a media server in the TV's own media app. It's a simpler fallback: no subtitles.
+- **No TV needed** — the macOS and Windows apps have a built-in native player: watch your own
+  videos, or a paired Mango's, right on the computer, full screen if you like. A Linux player is
+  on the way.
+- **Your library on another TV** — pair two Mangos with a QR code or link, and one plays the
+  other's videos on its own TV, at home or across the internet. No account, no port forwarding,
+  no certificates to set up.
 
 Mango isn't trying to replace everything Plex or Jellyfin offer — their metadata libraries,
 multi-user accounts, and streaming to browsers and phones are a different, bigger scope. Mango is built for a
