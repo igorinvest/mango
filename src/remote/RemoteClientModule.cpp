@@ -163,8 +163,11 @@ void RemoteClientModule::CreateConnections(const ModuleSetup& setup)
                 OnLinkUp(peerId, std::move(transport));
             },
             .onLinkDown = [this](const std::string& peerId) { OnLinkDown(peerId); },
+            // The library's entries carry the source's name.
+            .onPeerRenamed = [this](const std::string& peerId) { RefreshLibrary(peerId); },
         });
     m_connections->SetAppVersion(setup.appVersion);
+    m_connections->SetDeviceName(setup.deviceName);
 }
 
 // Everything libdatachannel holds is closed here, on the thread.
@@ -220,6 +223,10 @@ void RemoteClientModule::SetDeviceName(const std::string& name)
     {
         m_pairing->SetDeviceName(name);
     }
+    if (m_connections)
+    {
+        m_connections->SetDeviceName(name);
+    }
 }
 
 bool RemoteClientModule::JoinInvite(const std::string& link) { return m_pairing && m_pairing->Join(link); }
@@ -238,6 +245,15 @@ void RemoteClientModule::CloseAll()
     if (m_connections)
     {
         m_connections->CloseAll();
+    }
+}
+
+void RemoteClientModule::CloseServiceLinks()
+{
+    CancelPairing();
+    if (m_connections)
+    {
+        m_connections->CloseServiceLinks();
     }
 }
 
@@ -354,6 +370,14 @@ void RemoteClientModule::HandleSdpSignal(const std::string& from, const std::str
     if (m_connections)
     {
         m_connections->HandleSdpSignal(from, payloadText);
+    }
+}
+
+void RemoteClientModule::HandleUndeliveredSdp(const std::string& to, const std::string& payloadText)
+{
+    if (m_connections)
+    {
+        m_connections->HandleUndelivered(to, payloadText);
     }
 }
 

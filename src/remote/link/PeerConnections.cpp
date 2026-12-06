@@ -1,7 +1,9 @@
 #include "PeerConnections.hpp"
 
 #include <algorithm>
+#include <ranges>
 
+#include "../../configuration/Settings.hpp"
 #include "../../log/Log.hpp"
 #include "../signaling/SignalingMessages.hpp"
 
@@ -18,7 +20,19 @@ const std::vector<std::string> kIceServers{
 };
 
 constexpr std::chrono::seconds kFirstBackoff{5};
-constexpr std::chrono::seconds kMaxBackoff{300};
+// Doubles from kFirstBackoff after each failure, up to the longest wait
+// ("remoteRetryMaxSeconds" in settings.json). A source on this network
+// connects as soon as it's seen, whatever the wait.
+constexpr auto kMaxBackoffKey = "remoteRetryMaxSeconds";
+constexpr int kDefaultMaxBackoffSeconds = 900;
+constexpr int kLongestMaxBackoffSeconds = 24 * 60 * 60;
+
+std::chrono::seconds MaxBackoff()
+{
+    const auto seconds = Settings::GetIntSetting(kMaxBackoffKey).value_or(kDefaultMaxBackoffSeconds);
+    return std::chrono::seconds(
+        std::clamp(seconds, static_cast<int>(kFirstBackoff.count()), kLongestMaxBackoffSeconds));
+}
 
 // Bounds m_signalTargets: a request ID is only useful until its error comes back.
 constexpr std::size_t kMaxTrackedSignals = 64;
@@ -28,7 +42,7 @@ std::string NewSessionId() { return Crypto::Base64UrlEncode(Crypto::RandomBytes(
 }  // namespace
 
 PeerConnections::PeerConnections(Mode mode, SessionThread& thread, const DeviceIdentity& identity,
-    const PeerStore& peers, SignalPath& path, Callbacks callbacks)
+    PeerStore& peers, SignalPath& path, Callbacks callbacks)
     : m_mode(mode),
       m_thread(thread),
       m_peers(peers),
@@ -51,7 +65,9 @@ PeerConnections::PeerConnections(Mode mode, SessionThread& thread, const DeviceI
               {
                   m_callbacks.onBinary(peerId, std::move(bytes));
               }
-          }}
+          },
+          .deviceName = {},
+          .onPeerNamed = [this](const std::string& peerId, const std::string& name) { OnPeerNamed(peerId, name); }}
 {
 }
 
@@ -133,6 +149,44 @@ void PeerConnections::CloseAll()
     }
 }
 
+void PeerConnections::CloseServiceLinks()
+{
+    std::vector<std::string> closing;
+    for (const auto& [peerId, link] : m_links)
+    {
+        if (!link->IsOnLan())
+        {
+            closing.push_back(peerId);
+        }
+    }
+    for (const auto& peerId : closing)
+    {
+        Log::Info(LogCategory::Remote, "closing {}'s link: it went through the service", peerId.substr(0, 8));
+        CloseLink(peerId);
+        RetryWhenReachable(peerId);
+    }
+    if (!closing.empty())
+    {
+        m_callbacks.onChanged();
+    }
+}
+
+// A peer still wanted is offered to now if it's on this network; else
+// OnPeerNearby does it when it shows up.
+void PeerConnections::RetryWhenReachable(const std::string& peerId)
+{
+    const auto retry = m_retries.find(peerId);
+    if (retry == m_retries.end() || !retry->second.wanted)
+    {
+        return;
+    }
+    retry->second.lastLink = "disconnected";
+    if (m_path.CanReach(peerId))
+    {
+        Connect(peerId);
+    }
+}
+
 void PeerConnections::SetInboundAllowed(bool allowed)
 {
     m_inboundAllowed = allowed;
@@ -165,8 +219,11 @@ void PeerConnections::HandleSdpSignal(const std::string& from, const std::string
     const auto payload = signaling::Read<SdpPayload>(payloadText);
     if (!peer || !payload)
     {
+        Log::Debug(LogCategory::Remote, "ignored a signal from {}: {}", from.substr(0, 8),
+            peer ? "not an SDP" : "not paired");
         return;  // Not paired (or revoked): ignored.
     }
+    Log::Debug(LogCategory::Remote, "{} from {} (session {})", payload->kind, peer->name, payload->sessionId);
 
     if (payload->from != from ||
         !SdpEnvelope::Verify(*payload, peer->publicKey, m_context.identity.DeviceId(), SdpEnvelope::NowUnixSeconds()))
@@ -193,13 +250,22 @@ void PeerConnections::HandleSdpSignal(const std::string& from, const std::string
         {
             Answer(*peer, *payload);
         }
+        else
+        {
+            Log::Debug(LogCategory::Remote, "ignored {}'s offer: session {} already seen", peer->name,
+                payload->sessionId);
+        }
         return;
     }
 
-    if (const auto link = FindLink(from); link && link->SessionId() == payload->sessionId)
+    const auto link = FindLink(from);
+    if (!link || link->SessionId() != payload->sessionId)
     {
-        link->HandleSdp(*payload);
+        Log::Debug(LogCategory::Remote, "ignored {}'s answer for session {}: {}", peer->name, payload->sessionId,
+            link ? "the link is on session " + link->SessionId() : std::string("no link"));
+        return;
     }
+    link->HandleSdp(*payload);
 }
 
 void PeerConnections::HandleSignalError(const std::string& requestId, const std::string& code)
@@ -207,6 +273,7 @@ void PeerConnections::HandleSignalError(const std::string& requestId, const std:
     const auto target = m_signalTargets.find(requestId);
     if (target == m_signalTargets.end())
     {
+        Log::Debug(LogCategory::Remote, "{} for request {}: not a signal of these links", code, requestId);
         return;
     }
     const auto peerId = target->second;
@@ -216,12 +283,41 @@ void PeerConnections::HandleSignalError(const std::string& requestId, const std:
     {
         Log::Warning(LogCategory::Remote, "signal to {} failed: {}", peerId.substr(0, 8), code);
     }
+    else
+    {
+        Log::Debug(LogCategory::Remote, "signal to {}: offline", peerId.substr(0, 8));
+    }
 
     auto& retry = m_retries[peerId];
     retry.lastLink = code == "offline" ? "offline" : "failed";
     CloseLink(peerId);
     ScheduleRetry(peerId);
     m_callbacks.onChanged();
+}
+
+void PeerConnections::HandleUndelivered(const std::string& peerId, const std::string& payloadText)
+{
+    const auto payload = signaling::Read<SdpPayload>(payloadText);
+    const auto link = FindLink(peerId);
+    if (!payload || !link || link->SessionId() != payload->sessionId || PeerLink::IsFinished(link->GetState()))
+    {
+        return;  // Already replaced or gone.
+    }
+
+    if (m_path.RouteTo(peerId) == SignalPath::Route::Service)
+    {
+        Log::Info(LogCategory::Remote, "{} to {} didn't get through on this network; sending it through the service",
+            payload->kind, peerId.substr(0, 8));
+        SendSdp(*payload);
+        return;
+    }
+    if (m_mode == Mode::Offer)
+    {
+        Log::Info(LogCategory::Remote, "offer to {} didn't get through; offering again", peerId.substr(0, 8));
+        CloseLink(peerId);
+        ScheduleRetry(peerId);
+        m_callbacks.onChanged();
+    }
 }
 
 bool PeerConnections::Ping(const std::string& peerId)
@@ -249,6 +345,31 @@ std::optional<std::string> PeerConnections::HelloExample(const std::string& peer
         return std::nullopt;
     }
     return link->PeerHelloMessage()->initiateExample.str;
+}
+
+void PeerConnections::SetDeviceName(const std::string& name)
+{
+    m_context.deviceName = name;
+    const auto message = Hello::MakeName(name);
+    for (const auto& link : m_links | std::views::values)
+    {
+        link->Send(message);
+    }
+}
+
+void PeerConnections::OnPeerNamed(const std::string& peerId, const std::string& name)
+{
+    const auto old = m_peers.NameOf(peerId);
+    if (!m_peers.Rename(peerId, name))
+    {
+        return;
+    }
+    Log::Info(LogCategory::Remote, "{} is now called {}", old, name);
+    if (m_up.contains(peerId) && m_callbacks.onPeerRenamed)
+    {
+        m_callbacks.onPeerRenamed(peerId);
+    }
+    m_callbacks.onChanged();
 }
 
 PeerLinkStatus PeerConnections::Status(const std::string& peerId) const
@@ -308,8 +429,15 @@ void PeerConnections::Offer(const PairedPeer& peer)
 
 void PeerConnections::Answer(const PairedPeer& peer, const SdpPayload& offer)
 {
+    if (IsOlderOffer(peer.deviceId, offer))
+    {
+        Log::Debug(LogCategory::Remote, "ignored {}'s offer for session {}: a later one came first", peer.name,
+            offer.sessionId);
+        return;
+    }
     // A new offer replaces whatever link there was: the peer restarted.
     CloseLink(peer.deviceId);
+    m_offerSentMs[peer.deviceId] = offer.sentMs;
     auto link = PeerLink::Create(m_context, peer, false, offer.sessionId, m_path.IsLocal(peer.deviceId));
     m_links[peer.deviceId] = link;
     link->Start();
@@ -317,9 +445,23 @@ void PeerConnections::Answer(const PairedPeer& peer, const SdpPayload& offer)
     m_callbacks.onChanged();
 }
 
+// The peer made it before the offer of the link still in use: it went the
+// slow way (through the service) and the peer has offered again since.
+bool PeerConnections::IsOlderOffer(const std::string& peerId, const SdpPayload& offer) const
+{
+    const auto link = FindLink(peerId);
+    const auto current = m_offerSentMs.find(peerId);
+    return offer.sentMs != 0 && link && !PeerLink::IsFinished(link->GetState()) && current != m_offerSentMs.end() &&
+           current->second > offer.sentMs;
+}
+
 void PeerConnections::SendSdp(const SdpPayload& payload)
 {
+    const auto local = m_path.IsLocal(payload.to);
     const auto requestId = m_path.Send(payload.to, signaling::Write(payload));
+    Log::Debug(LogCategory::Remote, "{} to {} (session {}) through {}{}", payload.kind, payload.to.substr(0, 8),
+        payload.sessionId, local ? "the local network" : "the service",
+        requestId && !requestId->empty() ? " as request " + *requestId : std::string());
     if (!requestId)
     {
         Log::Warning(LogCategory::Remote, "can't send the {}: signaling isn't connected", payload.kind);
@@ -384,11 +526,6 @@ void PeerConnections::OnLinkFinished(const std::string& peerId, PeerLink::State 
     {
         NoteFailure(peerId, retry);
     }
-    else if (state == PeerLink::State::PeerNeedsUpdate || state == PeerLink::State::UpdateRequired)
-    {
-        // Checked again at each reconnect, in case one side updated.
-        retry.backoff = kMaxBackoff;
-    }
 
     ScheduleRetry(peerId);
     m_callbacks.onChanged();
@@ -422,7 +559,7 @@ void PeerConnections::ScheduleRetry(const std::string& peerId)
             Connect(peerId);
         }
     });
-    retry.backoff = std::min(retry.backoff * 2, kMaxBackoff);
+    retry.backoff = std::min(retry.backoff * 2, MaxBackoff());
 }
 
 // Taken out of m_links first: a link closed on purpose isn't reported as

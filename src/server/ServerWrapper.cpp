@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "../pipeline/library/Library.hpp"
+#include "DashManifest.hpp"
 #include "../pipeline/StreamId.hpp"
 #include "../remote/forwarding/RemoteLinkHandler.hpp"
 #include "../pipeline/stream/StreamManager.hpp"
@@ -482,6 +483,11 @@ void ServerWrapper::setupStreamRoutes()
                 {
                     res.status = 404;
                     return;
+                }
+                if (filename.ends_with(".mpd"))
+                {
+                    content = DashManifest::WithKnownDuration(
+                        std::move(*content), resolved->stream.record.mediaInfo.durationSec);
                 }
 
                 res.set_content(std::move(*content), mime);

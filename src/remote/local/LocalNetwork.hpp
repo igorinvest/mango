@@ -50,6 +50,10 @@ class LocalNetwork
     {
         // A "signal" for this device ({from, payload}), for the router.
         std::function<void(const std::string& text)> onSignal;
+        // A signal's payload that couldn't reach peerId on this network
+        // (its server didn't answer). The peer counts as not nearby until
+        // it announces another address or port.
+        std::function<void(const std::string& peerId, const std::string& payload)> onUndelivered;
         // The nearby list or the pairing changed.
         std::function<void()> onChanged;
         // These deviceIds are seen on this network now.
@@ -118,6 +122,10 @@ class LocalNetwork
     // Out: a client to the peer's server, or the connection it came in on.
     bool SendTo(const std::string& peerId, const std::string& text);
     [[nodiscard]] LocalSignalingClient* ClientFor(const std::string& peerId);
+    void OnUndelivered(const std::string& peerId, const std::vector<std::string>& texts);
+    [[nodiscard]] bool IsUnreachable(const std::string& peerId, const NearbyMango& device) const;
+    // The peers whose unreachable address changed: worth trying again.
+    [[nodiscard]] std::vector<std::string> ForgetStaleUnreachable(const std::map<std::string, NearbyMango>& nearby);
     void Refuse(const LanPairMessage& request);
     void OnClientClosed(const std::string& peerId);
 
@@ -145,6 +153,8 @@ class LocalNetwork
     std::map<std::string, NearbyMango> m_nearby;
     std::map<std::string, std::unique_ptr<LocalSignalingClient>> m_clients;
     std::map<std::string, LocalSignalingServer::ConnectionId> m_inbound;
+    // By deviceId: the address and port its server didn't answer on.
+    std::map<std::string, std::string> m_unreachable;
 
     bool m_pairingOpen = false;
     std::optional<LanPairing> m_pairing;

@@ -11,6 +11,15 @@ void PeerTargets::Set(const std::string& peerId, const std::string& peerName, st
     peer.targets = std::move(targets);
 }
 
+void PeerTargets::Rename(const std::string& peerId, const std::string& peerName)
+{
+    std::lock_guard lock(m_mutex);
+    if (const auto peer = m_peers.find(peerId); peer != m_peers.end())
+    {
+        peer->second.name = peerName;
+    }
+}
+
 void PeerTargets::Forget(const std::string& peerId)
 {
     std::lock_guard lock(m_mutex);

@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 
+#include "RemoteMode.hpp"
 #include "RemoteState.hpp"
 
 namespace mango
@@ -27,8 +28,9 @@ struct RemoteOptions
     // settings.json, else the build's MANGO_SIGNALING_URL, when useSettings;
     // else none (stays disconnected).
     std::string signalingUrl;
-    // Read and write "remoteStreamingEnabled", "remoteStreamingAllowed" and
-    // "remoteDeviceName" in settings.json. Off: starts disabled, named after the host.
+    // Read and write "remoteStreamingMode", "remoteStreamingAllowed" and
+    // "remoteDeviceName" in settings.json. Off: starts in RemoteMode::Off,
+    // named after the host.
     bool useSettings = true;
 
     // Pairing and connecting on the local network. Off: the service only.
@@ -67,8 +69,7 @@ class RemoteStreaming
     RemoteStreaming& operator=(const RemoteStreaming&) = delete;
 
     // Loads the device key and paired peers (returns once they're loaded),
-    // and connects to the service if remote streaming is on. A second call
-    // does nothing.
+    // and starts what the saved mode uses. A second call does nothing.
     void Start();
 
     // Closes every link and the service's socket. Commands are ignored
@@ -89,10 +90,13 @@ class RemoteStreaming
     // The app's version, sent in hello. Call before Start.
     void SetAppVersion(const std::string& version);
 
-    // Saved in settings.json ("remoteStreamingEnabled"). On: stays
-    // connected to the service so paired devices can reach this one. Off:
-    // closes everything.
-    void SetEnabled(bool enabled);
+    // Saved in settings.json ("remoteStreamingMode"; when it's missing,
+    // the older "remoteStreamingEnabled" true means Everywhere). Off: closes
+    // everything. Local: the local network only; the service's socket and
+    // the links that went through it close. Everywhere: also stays connected
+    // to the service so paired devices can reach this one from anywhere.
+    // Nothing else changes the mode.
+    void SetMode(RemoteMode mode);
 
     // Saved in settings.json ("remoteStreamingAllowed", default on). Off:
     // clients' connections to this one are refused and open ones close;
@@ -107,8 +111,8 @@ class RemoteStreaming
     // ---- Host: devices that play this one's library ("clients")
 
     // Opens an invite; its link appears in the state's hostPairing once the
-    // service accepted it. The device that joins becomes a client. Turns
-    // remote on.
+    // service accepted it. The device that joins becomes a client. Needs
+    // RemoteMode::Everywhere: ignored otherwise.
     void OpenInvite();
     void CancelHostPairing();
 
@@ -123,8 +127,8 @@ class RemoteStreaming
     // ---- Client: devices whose libraries this one plays ("sources")
 
     // Joins the invite behind link ("mango://pair?…"); the device that
-    // showed it becomes a source. false when link isn't one. Turns remote
-    // on.
+    // showed it becomes a source. false when link isn't one. Needs
+    // RemoteMode::Everywhere: ignored otherwise.
     bool JoinInvite(const std::string& link);
     void CancelClientPairing();
 
@@ -147,7 +151,7 @@ class RemoteStreaming
 
     // While the Nearby devices list is on screen: this device names itself
     // to the Mangos on the network and takes their pairing requests, while
-    // remote streaming is on. The list is the state's nearby.
+    // remote streaming isn't off. The list is the state's nearby.
     void OpenNearbyPairing();
     void CloseNearbyPairing();
 

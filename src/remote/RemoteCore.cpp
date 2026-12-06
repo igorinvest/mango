@@ -16,7 +16,9 @@ namespace mango::remote
 namespace
 {
 
-constexpr auto kEnabledKey = "remoteStreamingEnabled";
+constexpr auto kModeKey = "remoteStreamingMode";
+// Read once, when kModeKey isn't set yet; never written.
+constexpr auto kLegacyEnabledKey = "remoteStreamingEnabled";
 constexpr auto kDeviceNameKey = "remoteDeviceName";
 constexpr auto kSignalingUrlKey = "remoteSignalingUrl";
 constexpr auto kAllowedKey = "remoteStreamingAllowed";
@@ -156,14 +158,15 @@ void RemoteCore::SetAppVersion(const std::string& version)
     });
 }
 
-void RemoteCore::SetEnabled(bool enabled)
+// The only way the mode changes after Start: the user's choice.
+void RemoteCore::SetMode(RemoteMode mode)
 {
-    Post([this, enabled] {
+    Post([this, mode] {
         if (m_options.useSettings)
         {
-            Settings::SetBoolSetting(kEnabledKey, enabled);
+            Settings::SetStringSetting(kModeKey, std::string(RemoteModeName(mode)));
         }
-        ApplyEnabled(enabled);
+        ApplyMode(mode);
         Publish();
     });
 }
@@ -199,8 +202,10 @@ void RemoteCore::SetDeviceName(const std::string& name)
 void RemoteCore::OpenInvite()
 {
     Post([this] {
-        Enable();
-        m_host.OpenInvite();
+        if (CanPairByLink())
+        {
+            m_host.OpenInvite();
+        }
     });
 }
 
@@ -229,8 +234,10 @@ bool RemoteCore::JoinInvite(const std::string& link)
     }
 
     Post([this, link] {
-        Enable();
-        m_client.JoinInvite(link);
+        if (CanPairByLink())
+        {
+            m_client.JoinInvite(link);
+        }
     });
     return true;
 }
@@ -355,7 +362,7 @@ void RemoteCore::Load()
     if (m_options.useSettings)
     {
         m_deviceName = Settings::GetStringSetting(kDeviceNameKey).value_or("");
-        m_enabled = Settings::GetBoolSetting(kEnabledKey).value_or(false);
+        m_mode = RemoteModeFromSettings(Settings::GetStringSetting(kModeKey), Settings::GetBoolSetting(kLegacyEnabledKey));
         m_streamingAllowed = Settings::GetBoolSetting(kAllowedKey).value_or(true);
     }
     if (m_deviceName.empty())
@@ -366,14 +373,9 @@ void RemoteCore::Load()
     CreateSignaling();
     CreateLocalNetwork();
     LoadModules();
-    Log::Info(LogCategory::Remote, "device {} \"{}\", {} clients, {} sources, remote streaming {}",
-        m_identity->DeviceId(), m_deviceName, m_host.Count(), m_client.Count(), m_enabled ? "on" : "off");
-
-    if (m_enabled)
-    {
-        m_signaling->Start();
-        StartLocalNetwork();
-    }
+    Log::Info(LogCategory::Remote, "device {} \"{}\", {} clients, {} sources", m_identity->DeviceId(), m_deviceName,
+        m_host.Count(), m_client.Count());
+    ApplyMode(m_mode);
 }
 
 // The one socket: the service closes a second one for the same device.
@@ -413,7 +415,13 @@ void RemoteCore::CreateLocalNetwork()
 LocalNetwork::Callbacks RemoteCore::LocalCallbacks()
 {
     return {
-        .onSignal = [this](const std::string& text) { m_router.OnMessage("signal", text); },
+        .onSignal =
+            [this](const std::string& text) {
+                Log::Debug(LogCategory::Remote, "signal through the local network");
+                m_router.OnMessage("signal", text);
+            },
+        .onUndelivered = [this](const std::string& peerId,
+                             const std::string& payload) { m_router.OnUndelivered(peerId, payload); },
         .onChanged = [this] { Publish(); },
         .onNearbyChanged =
             [this](const std::set<std::string>& deviceIds) {
@@ -462,21 +470,32 @@ void RemoteCore::LoadModules()
         .appVersion = m_appVersion});
 }
 
-void RemoteCore::ApplyEnabled(bool enabled)
+// Starting and stopping are each idempotent, so this works from any mode.
+void RemoteCore::ApplyMode(RemoteMode mode)
 {
-    m_enabled = enabled;
+    m_mode = mode;
     if (!m_signaling)
     {
         return;
     }
 
-    Log::Info(LogCategory::Remote, "remote streaming {}", enabled ? "on" : "off");
-    if (enabled)
+    Log::Info(LogCategory::Remote, "remote streaming: {}", RemoteModeName(mode));
+    switch (mode)
     {
-        m_signaling->Start();
-        StartLocalNetwork();
-        return;
+        case RemoteMode::Off: StopEverything(); break;
+        case RemoteMode::Local:
+            StopService();
+            StartLocalNetwork();
+            break;
+        case RemoteMode::Everywhere:
+            m_signaling->Start();
+            StartLocalNetwork();
+            break;
     }
+}
+
+void RemoteCore::StopEverything()
+{
     m_host.CloseAll();
     m_client.CloseAll();
     m_signaling->Stop();
@@ -484,6 +503,14 @@ void RemoteCore::ApplyEnabled(bool enabled)
     {
         m_local->Stop();
     }
+}
+
+// Links on the local network stay; the ones through the service close.
+void RemoteCore::StopService()
+{
+    m_host.CloseServiceLinks();
+    m_client.CloseServiceLinks();
+    m_signaling->Stop();
 }
 
 // Saved in settings.json; the clients' links close when it goes off.
@@ -502,18 +529,18 @@ void RemoteCore::ApplyStreamingAllowed(bool allowed)
     m_host.SetStreamingAllowed(allowed);
 }
 
-// Pairing needs the service: asking to pair turns remote streaming on.
-void RemoteCore::Enable()
+// Pairing by link needs the service, so only Everywhere has it. Asking in
+// another mode (a stale UI) doesn't change the mode: it's refused, and the
+// state is published again so the UI catches up.
+bool RemoteCore::CanPairByLink()
 {
-    if (!m_enabled)
+    if (UsesService(m_mode))
     {
-        if (m_options.useSettings)
-        {
-            Settings::SetBoolSetting(kEnabledKey, true);
-        }
-        ApplyEnabled(true);
-        Publish();
+        return true;
     }
+    Log::Info(LogCategory::Remote, "pairing by link needs remote streaming everywhere (it's {})", RemoteModeName(m_mode));
+    Publish();
+    return false;
 }
 
 // A new client means streaming to it is wanted.
@@ -585,7 +612,7 @@ void RemoteCore::Publish()
 
 RemoteState RemoteCore::BuildState() const
 {
-    return {.enabled = m_enabled,
+    return {.mode = std::string(RemoteModeName(m_mode)),
         .streamingAllowed = m_streamingAllowed,
         .available = m_identity.has_value() || !m_started,
         .signaling = SignalingState(m_signaling.get()),
@@ -595,12 +622,32 @@ RemoteState RemoteCore::BuildState() const
         .protocol = kProtocolVersion,
         .hostPairing = m_host.Pairing(),
         .clientPairing = m_client.Pairing(),
-        .clients = m_host.Peers(),
-        .sources = m_client.Peers(),
+        .clients = WithNearbyLinks(m_host.Peers()),
+        .sources = WithNearbyLinks(m_client.Peers()),
         .notice = m_notice,
         .nearbyOpen = m_local && m_local->IsPairingOpen(),
         .nearby = m_local ? m_local->Devices() : std::vector<RemoteNearbyDevice>{},
         .lanPairing = m_local ? m_local->PairingState() : RemoteLanPairingState{}};
+}
+
+// Local network only: a peer with no link that isn't seen here can't be
+// reached, which isn't an error.
+std::vector<RemotePeerState> RemoteCore::WithNearbyLinks(std::vector<RemotePeerState> peers) const
+{
+    if (m_mode != RemoteMode::Local)
+    {
+        return peers;
+    }
+    for (auto& peer : peers)
+    {
+        const bool known = peer.link == "connecting" || peer.link == "handshaking" || peer.link == "connected" ||
+                           peer.link == "peerNeedsUpdate" || peer.link == "updateRequired";
+        if (!known && !(m_local && m_local->IsNearby(peer.deviceId)))
+        {
+            peer.link = "notOnNetwork";
+        }
+    }
+    return peers;
 }
 
 void RemoteCore::Post(std::function<void()> task)

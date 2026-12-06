@@ -26,6 +26,7 @@ struct RemoteReceiverTarget
 // device can be in both, with a link of its own in each. link:
 // "disconnected", "connecting", "handshaking",
 // "connected", "failed", "offline" (the peer's app isn't running),
+// "notOnNetwork" (in "local" mode: the peer isn't seen on this network),
 // "peerNeedsUpdate" or "updateRequired" (incompatible versions: show
 // "<name> needs an update" or "Update Mango"). peerAppVersion is from the
 // peer's last hello; pingMs the last `ping` round trip.
@@ -65,7 +66,7 @@ struct RemotePairingState
 };
 
 // A Mango seen on this network (RemoteState's nearby), while remote
-// streaming is on. name is "" unless it announces one: only while "Nearby
+// streaming isn't off. name is "" unless it announces one: only while "Nearby
 // devices" is open on some device. kind: "mac", "pc", "linux", "phone" or
 // "tv"; a phone or a TV only plays, so it pairs one way. role:
 // "source,client" for a desktop, "tv" for the TV app. paired: ""
@@ -119,10 +120,12 @@ struct RemoteNotice
     std::string device;
 };
 
-// Everything RemoteStreaming::GetStateJson returns. signaling: "off",
-// "connecting" or "ready". signalingConfigured is false when there's no
-// signaling service URL (neither "remoteSignalingUrl" in settings.json nor
-// the build's default), so signaling stays "off" and pairing can't work.
+// Everything RemoteStreaming::GetStateJson returns. mode: "off", "local"
+// or "everywhere" (see RemoteMode). signaling: "off", "connecting" or
+// "ready"; it stays "off" outside "everywhere". signalingConfigured is false
+// when there's no signaling service URL (neither "remoteSignalingUrl" in
+// settings.json nor the build's default), so signaling stays "off" and
+// pairing by link can't work; it doesn't matter outside "everywhere".
 // available is false when this device's key
 // couldn't be made (nothing remote works then). streamingAllowed false:
 // clients can't connect to this one (see
@@ -130,7 +133,7 @@ struct RemoteNotice
 // library; sources are the devices whose libraries this one plays.
 struct RemoteState
 {
-    bool enabled = false;
+    std::string mode = "off";
     bool streamingAllowed = true;
     bool available = true;
     std::string signaling = "off";

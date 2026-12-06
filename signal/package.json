@@ -12,6 +12,6 @@
     "smoke": "node scripts/smoke.js"
   },
   "dependencies": {
-    "ws": "^8.23.0"
+    "ws": "^8.23.1"
   }
 }

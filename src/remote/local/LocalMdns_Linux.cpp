@@ -37,6 +37,10 @@ constexpr auto kListenTimeout = std::chrono::milliseconds(500);
 constexpr auto kQueryInterval = std::chrono::seconds(10);
 constexpr auto kForgetAfter = std::chrono::seconds(35);
 
+// The class of this device's own records: Internet, with the cache-flush
+// bit (the flush bit alone is class 0, which other responders drop).
+constexpr std::uint16_t kFlushedInternetClass = MDNS_CLASS_IN | MDNS_CACHE_FLUSH;
+
 mdns_string_t Str(const std::string& text) { return {text.c_str(), text.size()}; }
 
 std::string HostLabel()
@@ -188,14 +192,14 @@ class LinuxAnnouncer final : public LocalAnnouncer
         srv.type = MDNS_RECORDTYPE_SRV;
         srv.data.srv.port = m_records.port;
         srv.data.srv.name = Str(m_records.host);
-        srv.rclass = MDNS_CACHE_FLUSH;
+        srv.rclass = kFlushedInternetClass;
         records.push_back(srv);
 
         mdns_record_t a{};
         a.name = Str(m_records.host);
         a.type = MDNS_RECORDTYPE_A;
         a.data.a.addr = m_records.address;
-        a.rclass = MDNS_CACHE_FLUSH;
+        a.rclass = kFlushedInternetClass;
         records.push_back(a);
 
         for (const auto& [key, value] : m_records.txt)
@@ -205,7 +209,7 @@ class LinuxAnnouncer final : public LocalAnnouncer
             txt.type = MDNS_RECORDTYPE_TXT;
             txt.data.txt.key = Str(key);
             txt.data.txt.value = Str(value);
-            txt.rclass = MDNS_CACHE_FLUSH;
+            txt.rclass = kFlushedInternetClass;
             records.push_back(txt);
         }
         return records;

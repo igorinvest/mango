@@ -8,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -21,11 +22,13 @@
 #include "remote/RemoteStreaming.hpp"
 #include "remote/local/LocalAnnouncer.hpp"
 #include "remote/local/LocalBrowser.hpp"
+#include "remote/local/LocalSignalingServer.hpp"
 #include "remote/local/PairingThrottle.hpp"
 #include "remote/local/SignalPath.hpp"
 #include "remote/RemoteCore.hpp"
 #include "remote/push/PushReceiver.hpp"
 #include "remote/signaling/SignalingMessages.hpp"
+#include "server/NetworkUtils.hpp"
 #include "session/SessionThread.hpp"
 #include "remote/streaming/DirectPath.hpp"
 
@@ -312,7 +315,17 @@ class FakeLan
         std::vector<NearbyMango> devices;
         {
             std::lock_guard lock(m_mutex);
-            m_devices[announcement.deviceId] = NearbyMango{announcement, "127.0.0.1"};
+            if (m_hidden.contains(announcement.deviceId))
+            {
+                return;
+            }
+            auto seen = announcement;
+            if (const auto pinned = m_pinnedPorts.find(seen.deviceId); pinned != m_pinnedPorts.end())
+            {
+                seen.port = pinned->second;
+            }
+            m_devices[announcement.deviceId] = NearbyMango{seen, "127.0.0.1"};
+            m_latest[announcement.deviceId] = announcement;
             handlers = Handlers();
             devices = DevicesLocked();
         }
@@ -322,10 +335,56 @@ class FakeLan
         }
     }
 
-    void Withdraw(const std::string& deviceId)
+    // A stale record: deviceId shows at this port, whatever it announces.
+    void PinPort(const std::string& deviceId, int port)
     {
         std::lock_guard lock(m_mutex);
-        m_devices.erase(deviceId);
+        m_pinnedPorts[deviceId] = port;
+    }
+
+    // The record catches up with deviceId's latest announcement.
+    void Unpin(const std::string& deviceId)
+    {
+        std::optional<LocalAnnouncement> latest;
+        {
+            std::lock_guard lock(m_mutex);
+            m_pinnedPorts.erase(deviceId);
+            if (const auto found = m_latest.find(deviceId); found != m_latest.end())
+            {
+                latest = found->second;
+            }
+        }
+        if (latest)
+        {
+            Announce(*latest);
+        }
+    }
+
+    // Its announcements reach no one until it's announced again after
+    // Unhide: a browser that hasn't caught up.
+    void Hide(const std::string& deviceId)
+    {
+        {
+            std::lock_guard lock(m_mutex);
+            m_hidden.insert(deviceId);
+        }
+        Withdraw(deviceId);
+    }
+
+    void Withdraw(const std::string& deviceId)
+    {
+        std::vector<LocalBrowser::Handler> handlers;
+        std::vector<NearbyMango> devices;
+        {
+            std::lock_guard lock(m_mutex);
+            m_devices.erase(deviceId);
+            handlers = Handlers();
+            devices = DevicesLocked();
+        }
+        for (const auto& handler : handlers)
+        {
+            handler(devices);
+        }
     }
 
     int AddBrowser(LocalBrowser::Handler handler)
@@ -371,6 +430,9 @@ class FakeLan
 
     std::mutex m_mutex;
     std::map<std::string, NearbyMango> m_devices;
+    std::map<std::string, LocalAnnouncement> m_latest;
+    std::map<std::string, int> m_pinnedPorts;
+    std::set<std::string> m_hidden;
     std::map<int, LocalBrowser::Handler> m_browsers;
     int m_nextId = 1;
 };
@@ -432,11 +494,15 @@ bool WaitUntil(const std::function<bool()>& condition, std::chrono::seconds time
     return condition();
 }
 
+// A port nothing listens on: the service is set, but never reachable.
+constexpr auto kUnreachableService = "ws://127.0.0.1:9/v1";
+
 struct LanDevice
 {
-    LanDevice(FakeLan& lan, const std::string& name)
+    LanDevice(FakeLan& lan, const std::string& name, mango::RemoteMode mode = mango::RemoteMode::Local,
+        const std::string& signalingUrl = {})
         : remote(mango::RemoteOptions{.folder = FreshFolder(name),
-              .signalingUrl = {},
+              .signalingUrl = signalingUrl,
               .useSettings = false,
               .localNetwork = true,
               .localBindAddress = "127.0.0.1",
@@ -446,7 +512,7 @@ struct LanDevice
         remote.SetAppVersion("test-" + name);
         remote.Start();
         remote.SetDeviceName(name);
-        remote.SetEnabled(true);
+        remote.SetMode(mode);
     }
 
     mango::RemoteState State() const
@@ -465,8 +531,33 @@ std::string LinkOf(const std::vector<mango::RemotePeerState>& peers, const std::
     return found != peers.end() ? found->link : std::string();
 }
 
+// The office (picker) plays the living room's library: both open Nearby
+// devices, pair by the code and confirm. Checks fail the test.
+void PairOnLan(LanDevice& livingRoom, LanDevice& office)
+{
+    const auto livingId = livingRoom.State().deviceId;
+    Check(WaitUntil([&] { return !office.State().nearby.empty(); }, std::chrono::seconds(5)), "the office sees it");
+    livingRoom.remote.OpenNearbyPairing();
+    office.remote.OpenNearbyPairing();
+    Check(WaitUntil([&] { return !office.State().nearby.empty() && office.State().nearby.front().pairingOpen; },
+              std::chrono::seconds(5)),
+        "its Nearby devices is open");
+    office.remote.PairNearby(livingId, "play");
+    Check(WaitUntil([&] { return livingRoom.State().lanPairing.stage == "comparing"; }, std::chrono::seconds(5)),
+        "the code shows");
+    office.remote.ConfirmNearbyPairing(true);
+    livingRoom.remote.ConfirmNearbyPairing(true);
+}
+
+bool BothConnected(const LanDevice& livingRoom, const LanDevice& office)
+{
+    return LinkOf(office.State().sources, livingRoom.State().deviceId) == "connected" &&
+           LinkOf(livingRoom.State().clients, office.State().deviceId) == "connected";
+}
+
 // The office Mac (picker) plays the living room's library: pairs by the
-// code, then connects over WebRTC with no service and no STUN.
+// code, then connects over WebRTC with no service and no STUN, in Local
+// network only.
 void LanPairAndConnect()
 {
     FakeLan lan;
@@ -474,6 +565,7 @@ void LanPairAndConnect()
     LanDevice office(lan, "Office");
     const auto livingId = livingRoom.State().deviceId;
     const auto officeId = office.State().deviceId;
+    Check(WaitUntil([&] { return office.State().mode == "local"; }, std::chrono::seconds(5)), "local network only");
 
     Check(WaitUntil([&] { return !office.State().nearby.empty() && !livingRoom.State().nearby.empty(); },
               std::chrono::seconds(5)),
@@ -514,6 +606,136 @@ void LanPairAndConnect()
 
     office.remote.CloseNearbyPairing();
     livingRoom.remote.CloseNearbyPairing();
+}
+
+// ---- Modes ------------------------------------------------------------------------
+
+void ModeMigration()
+{
+    using mango::RemoteMode;
+    Check(mango::RemoteModeFromSettings(std::nullopt, true) == RemoteMode::Everywhere, "enabled: everywhere");
+    Check(mango::RemoteModeFromSettings(std::nullopt, false) == RemoteMode::Off, "disabled: off");
+    Check(mango::RemoteModeFromSettings(std::nullopt, std::nullopt) == RemoteMode::Off, "neither: off");
+    Check(mango::RemoteModeFromSettings("local", true) == RemoteMode::Local, "the new setting wins");
+    Check(mango::RemoteModeFromSettings("off", true) == RemoteMode::Off, "even when off");
+    Check(mango::RemoteModeFromSettings("bogus", true) == RemoteMode::Everywhere, "an unknown mode: the old one");
+    Check(mango::RemoteModeName(RemoteMode::Everywhere) == "everywhere" && mango::ParseRemoteMode("local") == RemoteMode::Local,
+        "names round-trip");
+}
+
+// Off and Local network only: pairing by link is refused, without
+// changing the mode or starting the service.
+void ModeRefusesLinkPairing()
+{
+    FakeLan lan;
+    for (const auto mode : {mango::RemoteMode::Off, mango::RemoteMode::Local})
+    {
+        LanDevice device(lan, "Refuses", mode, kUnreachableService);
+        const auto name = std::string(mango::RemoteModeName(mode));
+        device.remote.OpenInvite();
+        const auto link = "mango://pair?s=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&d=" + device.State().deviceId;
+        Check(device.remote.JoinInvite(link), "a well-formed link (" + name + ")");
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        const auto state = device.State();
+        Check(state.mode == name, "the mode stays " + name);
+        Check(state.signaling == "off", "the service isn't started (" + name + ")");
+        Check(state.hostPairing.stage == "idle" && state.clientPairing.stage == "idle", "no pairing (" + name + ")");
+    }
+}
+
+// Everywhere → Local network only: the service stops; a link opened on
+// this network stays up.
+void ModeLocalKeepsLocalLinks()
+{
+    FakeLan lan;
+    LanDevice livingRoom(lan, "Living Room Everywhere", mango::RemoteMode::Everywhere, kUnreachableService);
+    LanDevice office(lan, "Office Everywhere", mango::RemoteMode::Everywhere, kUnreachableService);
+    Check(WaitUntil([&] { return office.State().signaling == "connecting"; }, std::chrono::seconds(5)),
+        "everywhere: the service is tried");
+    PairOnLan(livingRoom, office);
+    Check(WaitUntil([&] { return BothConnected(livingRoom, office); }, std::chrono::seconds(30)),
+        "connected on this network");
+
+    livingRoom.remote.SetMode(mango::RemoteMode::Local);
+    office.remote.SetMode(mango::RemoteMode::Local);
+    Check(WaitUntil([&] { return office.State().mode == "local" && office.State().signaling == "off"; },
+              std::chrono::seconds(5)),
+        "local: the service stops");
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    Check(BothConnected(livingRoom, office), "the local link stays");
+
+    livingRoom.remote.CloseNearbyPairing();
+    office.remote.CloseNearbyPairing();
+}
+
+// Local network only: a paired Mango that leaves the network is "not on
+// this network", and is connected to again when it's back.
+void ModeNotOnNetwork()
+{
+    FakeLan lan;
+    LanDevice livingRoom(lan, "Living Room Away");
+    LanDevice office(lan, "Office Away");
+    const auto livingId = livingRoom.State().deviceId;
+    PairOnLan(livingRoom, office);
+    Check(WaitUntil([&] { return BothConnected(livingRoom, office); }, std::chrono::seconds(30)), "connected");
+    livingRoom.remote.CloseNearbyPairing();
+    office.remote.CloseNearbyPairing();
+
+    livingRoom.remote.SetMode(mango::RemoteMode::Off);
+    Check(WaitUntil([&] { return LinkOf(office.State().sources, livingId) == "notOnNetwork"; },
+              std::chrono::seconds(30)),
+        "gone: not on this network");
+
+    livingRoom.remote.SetMode(mango::RemoteMode::Local);
+    Check(WaitUntil([&] { return BothConnected(livingRoom, office); }, std::chrono::seconds(30)),
+        "back: connected again");
+}
+
+// A stale record (the living room restarted on another port, the office
+// still has the old one): the offer to the dead port isn't left to time
+// out. The office stops trying that port, and connects as soon as the
+// record catches up.
+// At its launch the office reaches the living room before its announcement
+// does: the living room answers on the office's connection.
+void LanAnswerBeforeAnnouncement()
+{
+    FakeLan lan;
+    LanDevice livingRoom(lan, "Living Room Early");
+    LanDevice office(lan, "Office Early");
+    PairOnLan(livingRoom, office);
+    Check(WaitUntil([&] { return BothConnected(livingRoom, office); }, std::chrono::seconds(30)), "connected");
+    livingRoom.remote.CloseNearbyPairing();
+    office.remote.CloseNearbyPairing();
+
+    lan.Hide(office.State().deviceId);
+    office.remote.SetMode(mango::RemoteMode::Off);
+    Check(WaitUntil([&] { return !BothConnected(livingRoom, office); }, std::chrono::seconds(10)), "gone");
+    office.remote.SetMode(mango::RemoteMode::Local);
+    Check(WaitUntil([&] { return BothConnected(livingRoom, office); }, std::chrono::seconds(10)),
+        "connected at the first offer, not after a retry");
+}
+
+void LanStaleAddress()
+{
+    FakeLan lan;
+    LanDevice livingRoom(lan, "Living Room Stale");
+    LanDevice office(lan, "Office Stale");
+    const auto livingId = livingRoom.State().deviceId;
+    PairOnLan(livingRoom, office);
+    Check(WaitUntil([&] { return BothConnected(livingRoom, office); }, std::chrono::seconds(30)), "connected");
+    livingRoom.remote.CloseNearbyPairing();
+    office.remote.CloseNearbyPairing();
+
+    lan.PinPort(livingId, 9);
+    livingRoom.remote.SetMode(mango::RemoteMode::Off);
+    livingRoom.remote.SetMode(mango::RemoteMode::Local);
+    Check(WaitUntil([&] { return LinkOf(office.State().sources, livingId) == "notOnNetwork"; },
+              std::chrono::seconds(10)),
+        "the dead port is noticed, not waited out");
+
+    lan.Unpin(livingId);
+    Check(WaitUntil([&] { return BothConnected(livingRoom, office); }, std::chrono::seconds(10)),
+        "connected once the record is current");
 }
 
 // ---- Push ---------------------------------------------------------------------------
@@ -593,6 +815,36 @@ void RunOn(mango::SessionThread& thread, const std::function<void()>& task)
         done.set_value();
     });
     done.get_future().wait();
+}
+
+// Local signaling comes back on its last port, so the others' cached
+// announcement still reaches it; a taken port isn't fatal.
+void LocalServerKeepsItsPort()
+{
+    mango::SessionThread thread;
+    const LocalSignalingServer::Callbacks callbacks{
+        .onMessage = [](LocalSignalingServer::ConnectionId, const std::string&, const std::string&) { return false; },
+        .onClosed = [](LocalSignalingServer::ConnectionId) {}};
+    RunOn(thread, [&] {
+        LocalSignalingServer first(thread, callbacks);
+        Check(first.Start("127.0.0.1"), "listens");
+        const auto port = first.Port();
+        first.Stop();
+        Check(first.Start("127.0.0.1", port) && first.Port() == port, "the same port after a restart");
+
+        LocalSignalingServer second(thread, callbacks);
+        Check(second.Start("127.0.0.1", port) && second.Port() != port, "listens though its port is taken");
+        second.Stop();
+        first.Stop();
+
+        // Taken on every address, as the port search checks.
+        Check(first.Start("0.0.0.0", port) && first.Port() == port, "listens on every address");
+        const auto next = NetworkUtils::FindAvailablePort("testUnsetPortKey", port, 10);
+        Check(next > port && next < port + 10, "the search moves to one of the next ports");
+        Check(NetworkUtils::FindAvailablePort("testUnsetPortKey", port, 1) == 0,
+            "and gives up after its attempts");
+        first.Stop();
+    });
 }
 
 void PushReceiverRules()
@@ -745,6 +997,13 @@ std::vector<TestCase> LanRemoteTestCases()
         {"lan pairing: throttle", PairingThrottleLimits},
         {"signal path: choice", SignalPathChoice},
         {"lan: pair and connect two engines without the service", LanPairAndConnect},
+        {"remote mode: migration", ModeMigration},
+        {"remote mode: link pairing refused outside everywhere", ModeRefusesLinkPairing},
+        {"remote mode: local keeps local links", ModeLocalKeepsLocalLinks},
+        {"remote mode: not on this network", ModeNotOnNetwork},
+        {"lan: a stale address isn't waited out", LanStaleAddress},
+        {"lan: local signaling keeps its port", LocalServerKeepsItsPort},
+        {"lan: answer before the announcement", LanAnswerBeforeAnnouncement},
         {"push: receiver rules", PushReceiverRules},
         {"push: between two engines", PushBetweenTwoEngines},
     };

@@ -117,21 +117,20 @@ std::string NetworkUtils::GetDefaultRouteAddress() {
   return buffer;
 }
 
-int NetworkUtils::FindAvailablePort() {
-  int port = 8080;
+int NetworkUtils::FindAvailablePort(const std::string &settingKey, int defaultPort,
+                                    int maxAttempts) {
+  int port = Settings::GetIntSetting(settingKey).value_or(defaultPort);
+  if (port < 1 || port > 65535) {
+    port = defaultPort;
+  }
 
-  if (const auto setting = Settings::GetStringSetting("serverPort")) {
-    try {
-      port = std::stoi(*setting);
-    } catch (...) {
+  const int last = maxAttempts > 0 ? (std::min)(port + maxAttempts - 1, 65535) : 65535;
+  for (; port <= last; ++port) {
+    if (IsPortAvailable(port)) {
+      return port;
     }
   }
-
-  while (!IsPortAvailable(port)) {
-    ++port;
-  }
-
-  return port;
+  return 0;
 }
 
 std::string NetworkUtils::Get_mime_type(const std::string &filename) {

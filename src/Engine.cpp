@@ -347,6 +347,7 @@ Engine::Engine(EngineOptions options) : impl(MakeImpl(options))
     {
         ApplyAppVersion(options.appVersion);
     }
+    ::Log::OpenAppLog(File::getApplicationDataPath() / "logs");
 
     ConnectLibraryToHistory();
 
@@ -371,10 +372,20 @@ Engine::~Engine()
         impl->pushPlayer->Detach();
     }
     impl->appSession.reset();
-    impl->remote.Shutdown();
-    Stop();
+    Shutdown();
     MediaBackends::Get().StopProbe();
     PlaybackHistory::GetInstance().Flush();
+}
+
+void Engine::Shutdown()
+{
+    // Paired Mangos stop pushing to this one before its links go.
+    if (impl->pushPlayer)
+    {
+        impl->pushPlayer->Detach();
+    }
+    impl->remote.Shutdown();
+    Stop();
 }
 
 void Engine::Start()

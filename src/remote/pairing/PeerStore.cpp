@@ -49,8 +49,17 @@ std::string PeerStore::NameOf(const std::string& deviceId) const
 
 void PeerStore::Add(PairedPeer peer)
 {
-    std::erase_if(m_peers, [&](const PairedPeer& existing) { return existing.deviceId == peer.deviceId; });
-    m_peers.push_back(std::move(peer));
+    // In place: the lists in the apps keep their order when a peer changes.
+    const auto existing =
+        std::ranges::find_if(m_peers, [&](const PairedPeer& stored) { return stored.deviceId == peer.deviceId; });
+    if (existing != m_peers.end())
+    {
+        *existing = std::move(peer);
+    }
+    else
+    {
+        m_peers.push_back(std::move(peer));
+    }
     Save();
 }
 
@@ -62,6 +71,19 @@ bool PeerStore::Remove(const std::string& deviceId)
         Save();
     }
     return removed > 0;
+}
+
+bool PeerStore::Rename(const std::string& deviceId, const std::string& name)
+{
+    const auto peer =
+        std::ranges::find_if(m_peers, [&](const PairedPeer& existing) { return existing.deviceId == deviceId; });
+    if (peer == m_peers.end() || peer->name == name)
+    {
+        return false;
+    }
+    peer->name = name;
+    Save();
+    return true;
 }
 
 void PeerStore::Save() const

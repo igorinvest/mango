@@ -11,7 +11,6 @@ On Linux, Mango runs headless, as a console server or a systemd service: see [LI
 <img width="512" height="336" alt="Windows screenshot" src="https://github.com/user-attachments/assets/29a60d9f-9390-4df5-9b1e-6f8127dfc4ca" />
 <img width="1165" height="788" alt="MacOS screenshot" src="https://github.com/user-attachments/assets/1bd44631-1d3d-45ea-9f5a-e07f40215bf7" />
 
-
 ## Why Mango? A lightweight alternative to Plex and Jellyfin
 
 If you just want to cast a movie file from your Mac or PC to a Chromecast without running a full media
@@ -180,58 +179,15 @@ track wins.
 
 **Limits:**
 
-- External files are only found for videos added through **Add Folder**. Videos added one at a
-  time with **+** use only the tracks built into the file.
-- New or deleted files are picked up on **Refresh** and at launch.
-
-## Playing a folder
-
-Playing a video from a folder section turns that section into a playlist. When the video ends,
-the Now Playing bar shows **Playing next in 5…** with the next video's title, and then plays it
-on the same device. **Cancel** stops the chain; **Now** skips the countdown. During playback,
-the bar shows **Up next** with a **Next** button to skip ahead by hand.
-
-- **The order is the grid's current sort.** With Name sort, numbers are compared by value, so
-  `Episode 2` comes before `Episode 10`. Changing the sort during playback changes what comes
-  next. The search box doesn't filter the playlist.
-- **Only the videos directly in that folder** are played. At the end of the folder playback
-  stops; it doesn't continue into subfolders or the next season's folder. Videos in **Added
-  Manually** have no playlist.
-- **Each video starts like it would from its Play button:** it resumes if it was half-watched
-  (otherwise from the beginning), with your preferred audio and subtitle languages.
-- **Only a real ending starts the next video.** Stopping playback, the TV switching to another
-  app, or a conversion that failed partway never does.
-- **Play next video in folder automatically** in the sidebar turns this off (it's on by
-  default). With it off, Up next and Next are hidden too.
-- The Mango app has to stay open for the next video to start.
-
-## DLNA TVs
-
-Many TVs without Chromecast or AirPlay (Samsung, LG, Sony, Panasonic and others) have DLNA. Mango
-works with them in two ways, kept deliberately simple: a TV either plays the stream or it doesn't.
-
-- **Play to a DLNA TV:** DLNA TVs show up in the sidebar next to the Chromecasts, labeled
-  **DLNA**. Pick one and click **Play**, like with a Chromecast. Play, pause, seek, stop and
-  **Play next video in folder** work the same way. On Linux, `devices` lists them.
-- **Browse Mango from the TV:** turn on **Settings → General → Share library with TVs (DLNA)**
-  (`set dlna on` in the Linux console). Mango then shows up in the TV's own media app as
-  **Mango on <your computer>**, with your folders and videos, and you pick what to play on the
-  TV. It's off by default; while it's on, the server stays reachable on your network.
-
-**Limits:**
-
 - No subtitles. The audio is your preferred language's track.
-- Seeking from Mango restarts the stream at the new position, with a short black screen.
-- Videos started from the TV always start from the beginning, don't show in Mango's Now Playing
-  bar and don't update your resume positions.
-- One video per TV: starting another on the same TV stops the first. Mango's own playback and
-  paired Mangos keep playing.
-- Paired Mangos' libraries aren't shared with the TV.
-- Video the TV can't take as-is is converted to H.264 up to 1080p, with AAC or AC-3 audio. There's
-  no Supported Formats tab for DLNA: the `progressive` profile in
-  [`stream-profiles.json`](CONFIGURATION.md#stream-profilesjson-what-your-tv-can-play-without-conversion)
-  is the only place to change it.
-- DLNA support differs a lot between TV models, so some TVs won't play Mango's stream.
+- Video the TV can't play as-is is converted to H.264 up to 1080p, with AAC or AC-3 audio. There's
+  no Supported Formats tab for DLNA: change the `progressive` profile in
+  [`stream-profiles.json`](CONFIGURATION.md#stream-profilesjson-what-your-tv-can-play-without-conversion).
+- Some TVs won't play Mango's stream: DLNA support differs a lot between models.
+- **Play to a DLNA TV:** seeking restarts the stream at the new position, with a short black
+  screen.
+- **Browse Mango from the TV:** videos always start from the beginning, don't show in Now Playing
+  and don't update your resume positions. Paired Mangos' libraries aren't listed.
 
 ## Remote streaming
 

@@ -120,7 +120,7 @@ A source's videos appear in `ls` with `[on <name>]` after the title. `play`, `in
 | Command | What it does |
 |---|---|
 | `remote` | Status: on or off, signaling, this device's name and id, pairings in progress, clients and sources with their link state |
-| `remote on` / `remote off` | Turn remote streaming on or off |
+| `remote on` / `remote local` / `remote off` | Turn remote streaming on, on the local network only, or off |
 | `remote allow on` / `remote allow off` | Let clients connect to this Mango, or block them without unpairing |
 | `remote name <name>` | This device's name, as paired Mangos will see it from the next pairing |
 | `pair` | Make an invite link for another Mango |

@@ -34,6 +34,10 @@ class SignalingRouter
     void OnLost();
     void OnMessage(const std::string& type, const std::string& text);
 
+    // An offer or answer to `to` that didn't get through on the local
+    // network (LocalNetwork::Callbacks::onUndelivered).
+    void OnUndelivered(const std::string& to, const std::string& payloadText);
+
    private:
     void OnSignal(const std::string& text);
     void RoutePair(const std::string& from, const std::string& payloadText);

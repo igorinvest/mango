@@ -337,6 +337,14 @@ class Engine
     // that, which is a separate, intentionally-independent lifecycle.
     void Stop();
 
+    // For the app's quit: closes the links to paired Mangos, local
+    // signaling (and its port) and the signaling service's socket, and
+    // stops the server, so the others see this Mango leave right away
+    // instead of noticing later. Remote commands are ignored afterwards;
+    // the library and the session keep working until the engine goes. The
+    // destructor does the same: calling both is fine.
+    void Shutdown();
+
     ServerStatus GetStatus() const;
 
     // Base64-encoded security-scoped bookmarks (macOS) for every file and

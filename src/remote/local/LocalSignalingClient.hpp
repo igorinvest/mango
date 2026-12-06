@@ -30,6 +30,9 @@ class LocalSignalingClient
         std::function<void(const std::string& type, const std::string& text)> onMessage;
         // Closed or failed: it's not reopened.
         std::function<void()> onClosed;
+        // It never opened: what was waiting for it, in order. Called
+        // before onClosed.
+        std::function<void(std::vector<std::string> texts)> onUndelivered;
     };
 
     LocalSignalingClient(SessionThread& thread, std::string url, Callbacks callbacks);

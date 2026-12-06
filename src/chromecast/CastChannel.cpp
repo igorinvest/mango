@@ -470,13 +470,9 @@ CastChannel::~CastChannel() = default;
 bool CastChannel::Connect(const std::string& ipAddress, int port, int timeoutMs)
 {
     impl->device = std::format("{}:{}", ipAddress, port);
-    if (!impl->connection.Connect(ipAddress, port, timeoutMs))
-    {
-        // Debug: a TV that's off fails every poll.
-        Log::Debug(LogCategory::Cast, "can't connect to {}", impl->device);
-        return false;
-    }
-    return true;
+    // Not logged: a TV that's off fails every poll, and its status line
+    // already says it's unreachable (CastStatusLog).
+    return impl->connection.Connect(ipAddress, port, timeoutMs);
 }
 
 std::optional<ActiveMediaSession> CastChannel::ResolveActiveMedia(std::chrono::steady_clock::time_point deadline)

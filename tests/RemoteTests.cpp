@@ -23,6 +23,7 @@
 #include "remote/link/HelloMessage.hpp"
 #include "remote/identity/KeyStore.hpp"
 #include "remote/pairing/PairingProof.hpp"
+#include "remote/link/PeerConnections.hpp"
 #include "remote/link/PeerLink.hpp"
 #include "remote/pairing/PeerStore.hpp"
 #include "remote/RemoteCore.hpp"
@@ -326,9 +327,18 @@ void SignedSdp()
 
 void HelloRoundTrip()
 {
-    const auto text = Hello::Make("1.4.0");
+    const auto text = Hello::Make("1.4.0", "Office Mac");
     const auto hello = Hello::Read(text);
     Check(hello && hello->protocol == kProtocolVersion && hello->appVersion == "1.4.0", "reads back");
+    Check(hello && hello->name == "Office Mac", "name reads back");
+
+    // An older peer's hello has no name.
+    const auto older = Hello::Read(R"({"type":"hello","protocol":1,"appVersion":"1","initiateExample":{}})");
+    Check(older && older->name.empty(), "no name from an older peer");
+
+    Check(Hello::ReadName(Hello::MakeName("Den PC")) == "Den PC", "name message reads back");
+    Check(!Hello::ReadName(R"({"type":"name","name":""})"), "empty name ignored");
+    Check(!Hello::ReadName(R"({"type":"ping"})"), "not a name message");
     Check(!Hello::Read(R"({"type":"ping"})"), "not a hello");
 
     // A newer peer's extra fields don't stop it being read.
@@ -359,9 +369,9 @@ void HelloExampleUsesBuiltInDefaults()
 void WireFormatIsPinned()
 {
     const SdpPayload sdp{.kind = "offer", .sdp = "v=0", .from = "a", .to = "b", .sessionId = "s", .ts = 7,
-        .signature = "sig"};
+        .signature = "sig", .sentMs = 9};
     Check(signaling::Write(sdp) ==
-              R"({"kind":"offer","sdp":"v=0","from":"a","to":"b","sessionId":"s","ts":7,"signature":"sig"})",
+              R"({"kind":"offer","sdp":"v=0","from":"a","to":"b","sessionId":"s","ts":7,"signature":"sig","sentMs":9})",
         "SDP envelope");
 
     Check(signaling::Write(PairPayload{.proof = "p", .name = "Office", .side = "inviter"}) ==
@@ -397,7 +407,8 @@ void WireFormatIsPinned()
                                 .encoding = {.videoBitrate = "6000k", .audioBitrate = "256k",
                                     .videoPixFmt = "yuv420p", .audioCodec = "aac"}},
             .accepts = {.playlist = {"dash"}, .preset = {"1080p"}, .mode = {"automatic"}, .videoCodecs = {"h264"},
-                .audioCodecs = {"aac"}, .videoPixFmt = {"yuv420p"}, .audioCodec = {"aac"}}}};
+                .audioCodecs = {"aac"}, .videoPixFmt = {"yuv420p"}, .audioCodec = {"aac"}}},
+        .name = "Office"};
     Check(signaling::Write(hello) ==
               R"({"type":"hello","protocol":1,"appVersion":"1.4.0","initiateExample":{"target":{"playlist":"dash",)"
               R"("preset":"1080p","mode":"automatic","videoCapabilities":[{"codec":"h264","maxWidth":1920,)"
@@ -405,7 +416,7 @@ void WireFormatIsPinned()
               R"("maxChannels":6,"maxSampleRate":48000}],"rotationSupported":false,"encoding":{"videoBitrate":)"
               R"("6000k","audioBitrate":"256k","videoPixFmt":"yuv420p","audioCodec":"aac"}},"accepts":{)"
               R"("playlist":["dash"],"preset":["1080p"],"mode":["automatic"],"videoCodecs":["h264"],)"
-              R"("audioCodecs":["aac"],"videoPixFmt":["yuv420p"],"audioCodec":["aac"]}}})",
+              R"("audioCodecs":["aac"],"videoPixFmt":["yuv420p"],"audioCodec":["aac"]}},"name":"Office"})",
         "hello");
 
     const PairedPeer peer{.deviceId = "d", .publicKey = "k", .name = "n", .pairedAtUnixSeconds = 1, .allowPush = false};
@@ -424,6 +435,7 @@ struct RecordingModule final : SignalingModule
     void HandleServiceMessage(const std::string& type, const std::string&) override { calls.push_back(type); }
     void HandleSdpSignal(const std::string& from, const std::string&) override { calls.push_back("sdp:" + from); }
     void HandlePairSignal(const std::string& from, const std::string&) override { calls.push_back("pair:" + from); }
+    void HandleUndeliveredSdp(const std::string& to, const std::string&) override { calls.push_back("undelivered:" + to); }
 
     std::vector<std::string> calls;
 };
@@ -448,10 +460,15 @@ void RouterRoutesByKind()
     router.OnMessage("signal", SignalFrom("d6", R"({"kind":"other"})"));
     router.OnMessage("invite.joined", R"({"type":"invite.joined"})");
     router.OnMessage("error", R"({"type":"error","code":"offline","requestId":"7"})");
+    router.OnUndelivered("d7", R"({"kind":"offer","sdp":"x"})");
+    router.OnUndelivered("d8", R"({"kind":"answer","sdp":"x"})");
+    router.OnUndelivered("d9", R"({"kind":"pair","proof":"p"})");
     router.OnLost();
 
-    const std::vector<std::string> hostWanted{"ready", "sdp:d1", "pair:d3", "invite.joined", "error", "lost"};
-    const std::vector<std::string> clientWanted{"ready", "sdp:d2", "pair:d4", "invite.joined", "error", "lost"};
+    const std::vector<std::string> hostWanted{
+        "ready", "sdp:d1", "pair:d3", "invite.joined", "error", "undelivered:d8", "lost"};
+    const std::vector<std::string> clientWanted{
+        "ready", "sdp:d2", "pair:d4", "invite.joined", "error", "undelivered:d7", "lost"};
     Check(host.calls == hostWanted, "the host gets offers, joiners' proofs and everything shared");
     Check(client.calls == clientWanted, "the client gets answers, inviters' proofs and everything shared");
 
@@ -479,7 +496,13 @@ void PeerStorePersists()
     Check(reloaded.All().size() == 2, "two peers after a re-pair");
     const auto* office = reloaded.Find("a");
     Check(office && office->name == "Office Mac", "a re-pair replaces the peer");
+    Check(reloaded.All().front().deviceId == "a", "in its place: the order stays");
     Check(reloaded.NameOf("a") == "Office Mac" && reloaded.NameOf("unknown-device") == "unknown-", "names");
+    Check(reloaded.Rename("a", "Den Mac") && !reloaded.Rename("a", "Den Mac") && !reloaded.Rename("x", "X"),
+        "rename only on a change");
+    PeerStore renamed(path);
+    renamed.Load();
+    Check(renamed.NameOf("a") == "Den Mac", "rename is saved");
     Check(reloaded.Remove("b") && !reloaded.Find("b") && !reloaded.Remove("b"), "remove");
     fs::remove_all(folder);
 }
@@ -548,6 +571,19 @@ class LinkPair
         RunOnThread([this] { m_linkA->Close(); });
     }
 
+    void RenameB(const std::string& name)
+    {
+        RunOnThread([&] { m_linkB->Send(Hello::MakeName(name)); });
+    }
+
+    // The last name B told A, in its hello or a "name" message.
+    std::string NameOfBSeenByA()
+    {
+        std::string name;
+        RunOnThread([&] { name = m_nameOfB; });
+        return name;
+    }
+
     std::shared_ptr<LinkTransport> TransportA()
     {
         std::shared_ptr<LinkTransport> transport;
@@ -587,6 +623,14 @@ class LinkPair
                 if (handler)
                 {
                     handler(std::move(bytes));
+                }
+            },
+            .deviceName = identity.DeviceId() == m_a.DeviceId() ? "a-name" : "b-name",
+            .onPeerNamed = [this, isA = identity.DeviceId() == m_a.DeviceId()](
+                               const std::string&, const std::string& name) {
+                if (isA)
+                {
+                    m_nameOfB = name;
                 }
             }});
     }
@@ -642,6 +686,7 @@ class LinkPair
     std::shared_ptr<PeerLink> m_linkB;
     std::function<void(std::string)> m_binaryA;
     std::function<void(std::string)> m_binaryB;
+    std::string m_nameOfB;
 };
 
 void PeerLinkLoopback()
@@ -659,6 +704,11 @@ void PeerLinkLoopback()
         return;
     }
     Check(pair.PeerVersionSeenByA() == "b-version", "A read B's hello");
+    Check(pair.NameOfBSeenByA() == "b-name", "A read B's name in its hello");
+
+    pair.RenameB("b-renamed");
+    Check(WaitFor([&] { return pair.NameOfBSeenByA() == "b-renamed"; }, std::chrono::seconds(5)),
+        "a rename reaches A on the open link");
 
     pair.PingFromB();
     Check(WaitFor([&] { return pair.PingB().has_value(); }, std::chrono::seconds(5)), "a ping crosses the channel");
@@ -666,6 +716,143 @@ void PeerLinkLoopback()
     pair.CloseA();
     Check(WaitFor([&] { return PeerLink::IsFinished(pair.StateB()); }, std::chrono::seconds(15)),
         "B sees A close the link");
+}
+
+// A client and a host, signals between them held and delivered by the
+// test, everything on one thread.
+class ConnectionsPair
+{
+   public:
+    ConnectionsPair()
+        : m_client(*DeviceIdentity::CreateInMemory()),
+          m_host(*DeviceIdentity::CreateInMemory()),
+          m_folder(FreshTempFolder("connections-pair")),
+          m_clientPeers(m_folder / "client-peers.json"),
+          m_hostPeers(m_folder / "host-peers.json"),
+          m_clientPath(NoService()),
+          m_hostPath(NoService())
+    {
+        m_clientPeers.Add(Peer(m_host));
+        m_hostPeers.Add(Peer(m_client));
+        m_clientPath.SetLocal({.isNearby = [](const std::string&) { return true; },
+            .send = [this](const std::string&, const std::string& payload) {
+                m_heldOffers.push_back(payload);
+                return true;
+            }});
+        m_hostPath.SetLocal({.isNearby = [](const std::string&) { return true; },
+            .send = [this](const std::string&, const std::string& payload) {
+                m_thread.Post([this, payload] { m_clientConnections->HandleSdpSignal(m_host.DeviceId(), payload); });
+                return true;
+            }});
+        Run([this] {
+            m_clientConnections = std::make_unique<PeerConnections>(
+                PeerConnections::Mode::Offer, m_thread, m_client, m_clientPeers, m_clientPath, NoCallbacks());
+            m_hostConnections = std::make_unique<PeerConnections>(
+                PeerConnections::Mode::Answer, m_thread, m_host, m_hostPeers, m_hostPath, NoCallbacks());
+        });
+    }
+
+    ~ConnectionsPair()
+    {
+        Run([this] {
+            m_clientConnections.reset();
+            m_hostConnections.reset();
+        });
+        m_thread.Stop();
+        std::error_code error;
+        fs::remove_all(m_folder, error);
+    }
+
+    // The client's offers, in the order it made them; none delivered yet.
+    std::size_t HeldOffers()
+    {
+        std::size_t count = 0;
+        Run([&] { count = m_heldOffers.size(); });
+        return count;
+    }
+
+    void Connect()
+    {
+        Run([this] { m_clientConnections->Connect(m_host.DeviceId()); });
+    }
+
+    void SeeHostNearby()
+    {
+        Run([this] { m_clientConnections->OnPeerNearby(m_host.DeviceId()); });
+    }
+
+    void DeliverOffer(std::size_t index)
+    {
+        Run([this, index] { m_hostConnections->HandleSdpSignal(m_client.DeviceId(), m_heldOffers.at(index)); });
+    }
+
+    std::string ClientLink()
+    {
+        std::string link;
+        Run([&] { link = m_clientConnections->Status(m_host.DeviceId()).link; });
+        return link;
+    }
+
+   private:
+    static SignalPath::Service NoService()
+    {
+        return {.isReady = [] { return false; }, .nextRequestId = [] { return std::string(); },
+            .send = [](const std::string&) { return false; }};
+    }
+
+    static PeerConnections::Callbacks NoCallbacks()
+    {
+        return {.onChanged = [] {},
+            .onMessage = [](const std::string&, const std::string&) {},
+            .onBinary = [](const std::string&, std::string) {},
+            .onLinkUp = [](const std::string&, std::shared_ptr<LinkTransport>) {},
+            .onLinkDown = [](const std::string&) {},
+            .onPeerRenamed = [](const std::string&) {}};
+    }
+
+    static PairedPeer Peer(const DeviceIdentity& identity)
+    {
+        return {.deviceId = identity.DeviceId(), .publicKey = identity.PublicKey(), .name = "peer"};
+    }
+
+    void Run(const std::function<void()>& task)
+    {
+        std::promise<void> done;
+        m_thread.Post([&] {
+            task();
+            done.set_value();
+        });
+        done.get_future().wait();
+    }
+
+    mango::SessionThread m_thread;
+    DeviceIdentity m_client;
+    DeviceIdentity m_host;
+    fs::path m_folder;
+    PeerStore m_clientPeers;
+    PeerStore m_hostPeers;
+    SignalPath m_clientPath;
+    SignalPath m_hostPath;
+    std::vector<std::string> m_heldOffers;
+    std::unique_ptr<PeerConnections> m_clientConnections;
+    std::unique_ptr<PeerConnections> m_hostConnections;
+};
+
+// The client offers through the service, sees the host on this network and
+// offers again there; the first offer arrives last. The host keeps the
+// later one, so they connect without waiting out the link's timeout.
+void OffersOutOfOrder()
+{
+    ConnectionsPair pair;
+    pair.Connect();
+    Check(WaitFor([&] { return pair.HeldOffers() == 1; }, std::chrono::seconds(5)), "the first offer");
+    pair.SeeHostNearby();
+    Check(WaitFor([&] { return pair.HeldOffers() == 2; }, std::chrono::seconds(5)), "a second offer replaces it");
+
+    pair.DeliverOffer(1);
+    pair.DeliverOffer(0);
+    Check(WaitFor([&] { return pair.ClientLink() == "connected"; }, std::chrono::seconds(10)),
+        "connected on the later offer");
 }
 
 // A's adapter and B's client on a real data channel: binary frames, the
@@ -727,6 +914,8 @@ struct LiveDevice
         remote.SetAppVersion("test-" + name);
         remote.Start();
         remote.SetDeviceName(name);
+        // Pairing by link needs the service.
+        remote.SetMode(mango::RemoteMode::Everywhere);
     }
 
     mango::RemoteState State() const
@@ -1059,6 +1248,7 @@ std::vector<TestCase> RemoteTestCases()
         {"remote: signaling router", RouterRoutesByKind},
         {"remote: peer store", PeerStorePersists},
         {"remote: PeerLink loopback over WebRTC", PeerLinkLoopback},
+        {"remote: offers out of order", OffersOutOfOrder},
         {"remote: forwarding over WebRTC", ForwardingOverWebRtc},
         {"remote: streaming allowed", StreamingAllowedState},
         {"remote: live pairing (MANGO_LIVE_SIGNALING=<url>)", LivePairAndConnect},

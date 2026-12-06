@@ -127,6 +127,15 @@ void Logger::Open(const std::string& key, const std::filesystem::path& path, std
     m_wake.notify_one();
 }
 
+void Logger::OpenMain(const std::filesystem::path& path, std::vector<std::string> headerLines)
+{
+    Entry entry;
+    entry.kind = EntryKind::OpenMain;
+    entry.path = path;
+    entry.lines = std::move(headerLines);
+    Enqueue(std::move(entry));
+}
+
 void Logger::Close(const std::string& key)
 {
     Entry entry;
@@ -233,6 +242,7 @@ void Logger::WriterLoop()
     }
 
     m_files.clear();
+    m_mainFile.reset();
 }
 
 void Logger::WriteBatch(std::vector<Entry>& batch, std::size_t dropped)
@@ -253,6 +263,10 @@ void Logger::WriteBatch(std::vector<Entry>& batch, std::size_t dropped)
     {
         file.stream.flush();
     }
+    if (m_mainFile)
+    {
+        m_mainFile->stream.flush();
+    }
 }
 
 void Logger::Process(Entry& entry)
@@ -261,8 +275,23 @@ void Logger::Process(Entry& entry)
     {
         case EntryKind::Line: WriteLine(entry.text, entry.key); break;
         case EntryKind::Open: OpenFile(entry); break;
+        case EntryKind::OpenMain: OpenMainFile(entry); break;
         case EntryKind::Close: CloseFile(entry.key); break;
     }
+}
+
+bool Logger::OpenStream(OpenFileState& file, const std::filesystem::path& path, std::ios::openmode mode) const
+{
+    std::error_code error;
+    const auto existingSize = (mode & std::ios::app) ? std::filesystem::file_size(path, error) : 0;
+    file.bytes = error ? 0 : static_cast<std::size_t>(existingSize);
+
+    file.stream.open(path, std::ios::binary | mode);
+    if (!file.stream.is_open() && m_options.mirrorToStderr)
+    {
+        std::cerr << "[Log] can't open " << path.string() << '\n';
+    }
+    return file.stream.is_open();
 }
 
 void Logger::OpenFile(const Entry& entry)
@@ -270,25 +299,30 @@ void Logger::OpenFile(const Entry& entry)
     CloseFile(entry.key);
 
     OpenFileState file;
-    std::error_code error;
-    const auto existingSize = std::filesystem::file_size(entry.path, error);
-    file.bytes = error ? 0 : static_cast<std::size_t>(existingSize);
-
-    file.stream.open(entry.path, std::ios::binary | std::ios::app);
-    if (!file.stream.is_open())
+    if (!OpenStream(file, entry.path, std::ios::app))
     {
-        if (m_options.mirrorToStderr)
-        {
-            std::cerr << "[Log] can't open " << entry.path.string() << '\n';
-        }
         return;
     }
-
     for (const auto& line : entry.lines)
     {
         WriteToFile(file, line);
     }
     m_files.insert_or_assign(entry.key, std::move(file));
+}
+
+void Logger::OpenMainFile(const Entry& entry)
+{
+    auto file = std::make_unique<OpenFileState>();
+    if (!OpenStream(*file, entry.path, std::ios::trunc))
+    {
+        m_mainFile.reset();
+        return;
+    }
+    for (const auto& line : entry.lines)
+    {
+        WriteToFile(*file, line);
+    }
+    m_mainFile = std::move(file);
 }
 
 void Logger::CloseFile(const std::string& key) { m_files.erase(key); }
@@ -298,6 +332,10 @@ void Logger::WriteLine(std::string_view line, const std::string& key)
     if (m_options.mirrorToStderr)
     {
         std::cerr << line << '\n';
+    }
+    if (m_mainFile)
+    {
+        WriteToFile(*m_mainFile, line);
     }
 
     if (const auto found = m_files.find(key); !key.empty() && found != m_files.end())

@@ -95,9 +95,9 @@ void Nearby(Output& out, RemoteWatcher& watcher, const Args& args)
         out.Print("Nearby devices closed: this Mango no longer takes pairing requests.");
         return;
     }
-    if (!watcher.State().enabled)
+    if (watcher.State().mode == "off")
     {
-        out.Print("Remote streaming is off: `remote on` first.");
+        out.Print("Remote streaming is off: `remote local` or `remote on` first.");
         return;
     }
     watcher.Remote().OpenNearbyPairing();

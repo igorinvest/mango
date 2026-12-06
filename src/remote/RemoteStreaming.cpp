@@ -29,7 +29,7 @@ std::string RemoteStreaming::GetStateJson() const { return m_core->GetStateJson(
 
 void RemoteStreaming::SetAppVersion(const std::string& version) { m_core->SetAppVersion(version); }
 
-void RemoteStreaming::SetEnabled(bool enabled) { m_core->SetEnabled(enabled); }
+void RemoteStreaming::SetMode(RemoteMode mode) { m_core->SetMode(mode); }
 
 void RemoteStreaming::SetStreamingAllowed(bool allowed) { m_core->SetStreamingAllowed(allowed); }
 

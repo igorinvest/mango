@@ -1,7 +1,9 @@
 #include "LocalNetwork.hpp"
 
+#include <algorithm>
 #include <format>
 
+#include "../../configuration/Settings.hpp"
 #include "../../log/Log.hpp"
 #include "../../platform/Platform.hpp"
 #include "../../server/NetworkUtils.hpp"
@@ -15,6 +17,18 @@ namespace
 {
 
 std::string ShortId(const std::string& deviceId) { return deviceId.substr(0, 8); }
+
+// Local signaling starts here and goes up to the first free port: the same
+// one each start, so other Mangos' cached announcement of this one stays
+// right. "remoteLocalPort" in settings.json overrides it.
+constexpr auto kLocalPortKey = "remoteLocalPort";
+constexpr int kDefaultLocalPort = 8180;
+// How many ports from there local signaling tries before the system picks.
+constexpr auto kLocalPortAttemptsKey = "remoteLocalPortAttempts";
+constexpr int kDefaultLocalPortAttempts = 10;
+constexpr int kMaxLocalPortAttempts = 100;
+
+std::string Endpoint(const NearbyMango& device) { return std::format("{}:{}", device.address, device.announced.port); }
 
 std::string StageName(LanPairing::Stage stage)
 {
@@ -75,7 +89,12 @@ void LocalNetwork::Start(const std::string& deviceName, const std::string& role,
     m_kind = kind;
 
     const auto bindAddress = m_options.bindAddress.empty() ? NetworkUtils::GetLanIPAddress() : m_options.bindAddress;
-    if (bindAddress.empty() || !m_server.Start(bindAddress))
+    const auto attempts = std::clamp(Settings::GetIntSetting(kLocalPortAttemptsKey).value_or(kDefaultLocalPortAttempts),
+        1, kMaxLocalPortAttempts);
+    // 0 when all are taken: the system picks.
+    const auto port =
+        static_cast<std::uint16_t>(NetworkUtils::FindAvailablePort(kLocalPortKey, kDefaultLocalPort, attempts));
+    if (bindAddress.empty() || !m_server.Start(bindAddress, port))
     {
         Log::Info(LogCategory::Remote, "local: no network to listen on");
         return;
@@ -176,7 +195,7 @@ void LocalNetwork::OnBrowsed(const std::vector<NearbyMango>& devices)
         }
     }
 
-    std::vector<std::string> appeared;
+    auto appeared = ForgetStaleUnreachable(nearby);
     for (const auto& [id, device] : nearby)
     {
         if (!m_nearby.contains(id))
@@ -208,7 +227,47 @@ void LocalNetwork::OnBrowsed(const std::vector<NearbyMango>& devices)
 
 // ---- Signals ------------------------------------------------------------------
 
-bool LocalNetwork::IsNearby(const std::string& deviceId) const { return m_running && m_nearby.contains(deviceId); }
+// A peer whose connection to this one is open counts too: at its launch
+// it reaches this one before its announcement does, and its signals' replies
+// go back on that connection.
+bool LocalNetwork::IsNearby(const std::string& deviceId) const
+{
+    if (!m_running)
+    {
+        return false;
+    }
+    if (m_inbound.contains(deviceId))
+    {
+        return true;
+    }
+    const auto device = m_nearby.find(deviceId);
+    return device != m_nearby.end() && !IsUnreachable(deviceId, device->second);
+}
+
+bool LocalNetwork::IsUnreachable(const std::string& peerId, const NearbyMango& device) const
+{
+    const auto found = m_unreachable.find(peerId);
+    return found != m_unreachable.end() && found->second == Endpoint(device);
+}
+
+std::vector<std::string> LocalNetwork::ForgetStaleUnreachable(const std::map<std::string, NearbyMango>& nearby)
+{
+    std::vector<std::string> moved;
+    std::erase_if(m_unreachable, [&](const auto& item) {
+        const auto device = nearby.find(item.first);
+        if (device == nearby.end())
+        {
+            return true;
+        }
+        if (Endpoint(device->second) == item.second)
+        {
+            return false;
+        }
+        moved.push_back(item.first);
+        return true;
+    });
+    return moved;
+}
 
 bool LocalNetwork::SendSignal(const std::string& peerId, const std::string& payload)
 {
@@ -261,12 +320,14 @@ bool LocalNetwork::SendTo(const std::string& peerId, const std::string& text)
     {
         return false;
     }
-    if (auto* client = ClientFor(peerId); client && client->Send(text))
+    // The connection the peer opened is known to work: an answer goes back
+    // on it.
+    if (const auto inbound = m_inbound.find(peerId); inbound != m_inbound.end() && m_server.Send(inbound->second, text))
     {
         return true;
     }
-    const auto inbound = m_inbound.find(peerId);
-    return inbound != m_inbound.end() && m_server.Send(inbound->second, text);
+    auto* client = ClientFor(peerId);
+    return client && client->Send(text);
 }
 
 LocalSignalingClient* LocalNetwork::ClientFor(const std::string& peerId)
@@ -287,11 +348,30 @@ LocalSignalingClient* LocalNetwork::ClientFor(const std::string& peerId)
             .onMessage = [this](const std::string& type,
                              const std::string& text) { OnMessage(std::nullopt, type, text); },
             .onClosed = [this, peerId] { OnClientClosed(peerId); },
+            .onUndelivered = [this, peerId](std::vector<std::string> texts) { OnUndelivered(peerId, texts); },
         });
     auto* raw = client.get();
     m_clients[peerId] = std::move(client);
     raw->Open();
     return raw;
+}
+
+// The peer's server didn't answer on the address it announced (it moved,
+// restarted, or something blocks it): its signals go another way.
+void LocalNetwork::OnUndelivered(const std::string& peerId, const std::vector<std::string>& texts)
+{
+    if (const auto device = m_nearby.find(peerId); device != m_nearby.end())
+    {
+        m_unreachable[peerId] = Endpoint(device->second);
+        Log::Info(LogCategory::Remote, "local: {} doesn't answer at {}", ShortId(peerId), Endpoint(device->second));
+    }
+    for (const auto& text : texts)
+    {
+        if (const auto signal = signaling::Read<LocalSignal>(text); signal && signal->type == "signal")
+        {
+            m_callbacks.onUndelivered(peerId, signal->payload.str);
+        }
+    }
 }
 
 // A request that never got through: the peer's server isn't reachable.

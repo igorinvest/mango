@@ -35,6 +35,10 @@ std::string LinkText(const mango::RemotePeerState& peer)
     {
         return "update Mango to connect";
     }
+    if (peer.link == "notOnNetwork")
+    {
+        return "not on this network";
+    }
     if (peer.link == "connected" && peer.pingMs)
     {
         return std::format("connected, Mango {}, ping {} ms", peer.peerAppVersion, *peer.pingMs);
@@ -96,9 +100,21 @@ void PrintPairing(Output& out, const std::string& label, const mango::RemotePair
     }
 }
 
-// Pairing goes through the signaling service; without its URL it can't start.
-bool ReportNoSignalingUrl(Output& out, const mango::RemoteState& state)
+// Pairing by link goes through the signaling service: it needs remote
+// streaming everywhere, and the service's URL.
+bool ReportCantPairByLink(Output& out, const mango::RemoteState& state)
 {
+    if (state.mode == "off")
+    {
+        out.Print("Remote streaming is off. Run `remote on` first.");
+        return true;
+    }
+    if (state.mode != "everywhere")
+    {
+        out.Print("Pairing by link needs remote streaming everywhere. Run `remote on` first.\n"
+                  "On this network, `nearby` pairs without it.");
+        return true;
+    }
     if (state.signalingConfigured)
     {
         return false;
@@ -109,6 +125,37 @@ bool ReportNoSignalingUrl(Output& out, const mango::RemoteState& state)
     return true;
 }
 
+std::string ModeText(const mango::RemoteState& state)
+{
+    if (state.mode == "local")
+    {
+        return "local network only";
+    }
+    if (state.mode != "everywhere")
+    {
+        return "off";
+    }
+    return std::format("on   (signaling: {})", state.signalingConfigured ? state.signaling : "not set, see `pair`");
+}
+
+// `remote on` is Everywhere; `everywhere` is taken too.
+std::optional<mango::RemoteMode> ParseModeArgument(const std::string& text)
+{
+    const auto lower = Lowercase(text);
+    return lower == "on" ? mango::RemoteMode::Everywhere : mango::ParseRemoteMode(lower);
+}
+
+std::string_view ModeDone(mango::RemoteMode mode)
+{
+    switch (mode)
+    {
+        case mango::RemoteMode::Local: return "Remote streaming on the local network only.";
+        case mango::RemoteMode::Everywhere: return "Remote streaming on.";
+        case mango::RemoteMode::Off: break;
+    }
+    return "Remote streaming off.";
+}
+
 void PrintState(Output& out, const mango::RemoteState& state)
 {
     if (!state.available)
@@ -116,8 +163,8 @@ void PrintState(Output& out, const mango::RemoteState& state)
         out.Print("Remote streaming is unavailable: this device's key couldn't be made (see the log).");
         return;
     }
-    out.Print("  remote    {}   (signaling: {})", state.enabled ? "on" : "off",
-        state.signalingConfigured ? state.signaling : "not set, see `pair`");
+    out.Print("  remote    {}", ModeText(state));
+
     out.Print("  clients   {}", state.streamingAllowed ? "allowed" : "blocked (clients can't connect)");
     out.Print("  name      {}", state.deviceName);
     out.Print("  device    {}", state.deviceId);
@@ -200,19 +247,19 @@ void Remote(Output& out, RemoteWatcher& watcher, const Args& args)
         }
     }
 
-    const auto enabled = args.size() == 1 ? ParseBool(args[0]) : std::nullopt;
-    if (!enabled)
+    const auto mode = args.size() == 1 ? ParseModeArgument(args[0]) : std::nullopt;
+    if (!mode)
     {
-        out.Print("Usage: remote [on|off | allow on|off | name <name>]");
+        out.Print("Usage: remote [off|local|on | allow on|off | name <name>]");
         return;
     }
-    remote.SetEnabled(*enabled);
-    out.Print("Remote streaming {}.", *enabled ? "on" : "off");
+    remote.SetMode(*mode);
+    out.Print("{}", ModeDone(*mode));
 }
 
 void Pair(Output& out, RemoteWatcher& watcher)
 {
-    if (ReportNoSignalingUrl(out, watcher.State()))
+    if (ReportCantPairByLink(out, watcher.State()))
     {
         return;
     }
@@ -234,7 +281,7 @@ void Pair(Output& out, RemoteWatcher& watcher)
 
 void Join(Output& out, RemoteWatcher& watcher, const Args& args)
 {
-    if (ReportNoSignalingUrl(out, watcher.State()))
+    if (ReportCantPairByLink(out, watcher.State()))
     {
         return;
     }
@@ -369,8 +416,8 @@ void RegisterRemoteCommands(CommandTable& table, CommandContext& context)
 {
     auto& watcher = context.remote;
 
-    table.Add({"remote", "[on|off | allow on|off | name <name>]",
-        "Remote streaming: status, on/off, client connections, this device's name",
+    table.Add({"remote", "[off|local|on | allow on|off | name <name>]",
+        "Remote streaming: status, off/local network only/on, client connections, this device's name",
         [&context, &watcher](const Args& args) { Remote(context.out(), watcher, args); }});
     table.Add({"pair", "", "Let another Mango play this library: shows a link to `join` there",
         [&context, &watcher](const Args&) { Pair(context.out(), watcher); }});

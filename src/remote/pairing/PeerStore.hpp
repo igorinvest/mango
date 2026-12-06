@@ -44,11 +44,15 @@ class PeerStore
     // The peer's name, or the start of its id when it isn't in the store.
     [[nodiscard]] std::string NameOf(const std::string& deviceId) const;
 
-    // Replaces a peer with the same deviceId. Saves right away.
+    // Replaces a peer with the same deviceId where it is (the order stays),
+    // else adds it at the end. Saves right away.
     void Add(PairedPeer peer);
 
     // Returns whether there was such a peer. Saves right away.
     bool Remove(const std::string& deviceId);
+
+    // Returns whether the peer's name changed. Saves right away.
+    bool Rename(const std::string& deviceId, const std::string& name);
 
    private:
     void Save() const;

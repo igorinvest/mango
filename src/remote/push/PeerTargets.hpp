@@ -26,6 +26,8 @@ class PeerTargets
    public:
     void Set(const std::string& peerId, const std::string& peerName, std::vector<RemoteReceiverTarget> targets);
     void Forget(const std::string& peerId);
+    // Only a peer whose targets are known.
+    void Rename(const std::string& peerId, const std::string& peerName);
     void SetStatus(const std::string& peerId, CastStatusMessage status);
 
     [[nodiscard]] std::vector<PeerTarget> All() const;

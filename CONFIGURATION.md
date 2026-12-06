@@ -97,6 +97,8 @@ H.265 (HEVC) support for Chromecast.
   languages for the rest of its folder (`folder_tracks.json`).
 - `autoplayNextInFolder`: the **Play next video in folder automatically** setting (`true` by
   default).
+- `serverPort`: the port where Mango starts looking for one to serve video to your TVs (`8080`
+  by default). It takes the first free one from there.
 - `listenOnlyWhileStreaming`: opens the HTTP port only while something streams (`true` by
   default).
 - `oneStreamAtATime`: **One video at a time** (`false` by default). When on, starting a video
@@ -118,11 +120,23 @@ H.265 (HEVC) support for Chromecast.
   starting.
 - `streamStartReadyPercent`: the wait ends early once this percentage of the file has been
   converted (`0` to `100`).
-- `remoteStreamingEnabled`: the **Remote streaming** switch (`false` by default).
+- `remoteStreamingMode`: the **Remote streaming** choice: `"off"` (the default), `"local"`
+  (only Mangos on the same network, nothing goes through the internet) or `"everywhere"`. When
+  it's missing, an older `remoteStreamingEnabled: true` counts as `"everywhere"`.
 - `remoteStreamingAllowed`: **Allow my clients to stream** (`true` by default).
-- `remoteDeviceName`: this device's name as paired Mangos see it, from the next pairing.
-  Unset: the computer's name.
+- `remoteDeviceName`: this device's name as paired Mangos see it. They see a change at once
+  when connected, else at their next connection. Unset: the computer's name.
 - `remoteSignalingUrl`: the signaling service. Release builds have it built in; builds from
   source need it set (see [LINUX.md](LINUX.md#the-signaling-server)).
+- `remoteLocalPort`: the port where Mango starts looking for one to talk to Mangos on the same
+  network (`8180` by default). It takes the first free one from there, so it stays the same
+  from one launch to the next. Set it if another app uses that port, or to open one port in a
+  firewall.
+- `remoteLocalPortAttempts`: how many ports from `remoteLocalPort` Mango tries before letting
+  the system pick any free one (`10` by default, `1` to `100`).
+- `remoteRetryMaxSeconds`: the longest wait, in seconds, between tries to reach a paired Mango
+  that can't be reached (`900`, 15 minutes, by default; `5` to `86400`). The wait starts at
+  5 seconds and doubles after each failed try. A Mango on the same network connects as soon as
+  it shows up, whatever the wait.
 - `ffmpegFolder` (Linux only): a folder with an `ffmpeg` and `ffprobe` to use when the
   bundled ones lack an encoder (see [LINUX.md](LINUX.md)).

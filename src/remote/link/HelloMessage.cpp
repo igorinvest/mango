@@ -50,9 +50,22 @@ InitiateAccepts BuiltInAccepts()
 
 InitiateExample BuiltInInitiateExample() { return {BuiltInTarget(), BuiltInAccepts()}; }
 
-std::string Make(const std::string& appVersion)
+std::string Make(const std::string& appVersion, const std::string& deviceName)
 {
-    return signaling::Write(HelloMessage{.appVersion = appVersion, .initiateExample = BuiltInInitiateExample()});
+    return signaling::Write(HelloMessage{
+        .appVersion = appVersion, .initiateExample = BuiltInInitiateExample(), .name = deviceName});
+}
+
+std::string MakeName(const std::string& deviceName) { return signaling::Write(NameMessage{.name = deviceName}); }
+
+std::optional<std::string> ReadName(const std::string& text)
+{
+    const auto message = signaling::Read<NameMessage>(text);
+    if (!message || message->type != "name" || message->name.empty())
+    {
+        return std::nullopt;
+    }
+    return message->name;
 }
 
 std::optional<PeerHello> Read(const std::string& text)

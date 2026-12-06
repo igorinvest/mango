@@ -87,6 +87,8 @@ void PeerLink::HandleSdp(const SdpPayload& payload)
 {
     if (!m_connection || IsFinished(m_state))
     {
+        Log::Debug(LogCategory::Remote, "link to {}: ignored the {}: the link is {}", ShortId(m_peer.deviceId),
+            payload.kind, ToString(m_state));
         return;
     }
 
@@ -257,7 +259,7 @@ void PeerLink::OnChannelOpen()
         return;
     }
     SetState(State::Handshaking);
-    SendRaw(Hello::Make(m_context.appVersion));
+    SendRaw(Hello::Make(m_context.appVersion, m_context.deviceName));
 }
 
 void PeerLink::OnChannelClosed()
@@ -292,6 +294,10 @@ void PeerLink::OnText(const std::string& text)
     {
         HandlePong(text);
     }
+    else if (message->type == "name")
+    {
+        HandleName(text);
+    }
     else if (m_context.onMessage)
     {
         m_context.onMessage(m_peer.deviceId, text);
@@ -321,6 +327,8 @@ void PeerLink::HandleHello(const std::string& text)
 
     if (compatibility == Compatibility::Compatible)
     {
+        // Before Ready: what comes up with the link already has the name.
+        NotePeerName(m_peerHello->name);
         m_context.thread.Cancel(std::exchange(m_timeout, 0));
         m_transport = std::make_shared<ChannelTransport>(m_channel);
         SetState(State::Ready);
@@ -329,6 +337,22 @@ void PeerLink::HandleHello(const std::string& text)
 
     SetState(compatibility == Compatibility::PeerNeedsUpdate ? State::PeerNeedsUpdate : State::UpdateRequired);
     Teardown();
+}
+
+void PeerLink::HandleName(const std::string& text)
+{
+    if (const auto name = Hello::ReadName(text))
+    {
+        NotePeerName(*name);
+    }
+}
+
+void PeerLink::NotePeerName(const std::string& name)
+{
+    if (!name.empty() && m_context.onPeerNamed)
+    {
+        m_context.onPeerNamed(m_peer.deviceId, name);
+    }
 }
 
 void PeerLink::HandlePing(const std::string& text)

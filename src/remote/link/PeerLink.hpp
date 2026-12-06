@@ -42,6 +42,13 @@ struct PeerLinkContext
 
     // A binary message (a forwarding frame) after the handshake.
     std::function<void(const std::string& peerId, std::string bytes)> onBinary;
+
+    // This device's name, sent in the hello.
+    std::string deviceName;
+
+    // The peer told its name: in its hello (before the link is Ready) or
+    // in a "name" message after.
+    std::function<void(const std::string& peerId, const std::string& name)> onPeerNamed;
 };
 
 // One WebRTC connection to a paired peer: one reliable, ordered data
@@ -91,6 +98,8 @@ class PeerLink : public std::enable_shared_from_this<PeerLink>
 
     [[nodiscard]] State GetState() const { return m_state; }
     [[nodiscard]] bool IsOfferer() const { return m_offerer; }
+    // Its signals went over local signaling (see Create's onLan).
+    [[nodiscard]] bool IsOnLan() const { return m_onLan; }
     [[nodiscard]] const std::string& SessionId() const { return m_sessionId; }
     [[nodiscard]] const PairedPeer& Peer() const { return m_peer; }
     [[nodiscard]] const std::optional<PeerHello>& PeerHelloMessage() const { return m_peerHello; }
@@ -133,6 +142,8 @@ class PeerLink : public std::enable_shared_from_this<PeerLink>
     void HandleHello(const std::string& text);
     void HandlePing(const std::string& text);
     void HandlePong(const std::string& text);
+    void HandleName(const std::string& text);
+    void NotePeerName(const std::string& name);
 
     void SendRaw(const std::string& text);
     void SetState(State state);

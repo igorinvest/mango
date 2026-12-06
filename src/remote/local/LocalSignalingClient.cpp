@@ -153,7 +153,10 @@ void LocalSignalingClient::OnClosed()
     }
     m_closed = true;
     m_open = false;
-    m_waiting.clear();
+    if (auto waiting = std::exchange(m_waiting, {}); !waiting.empty() && m_callbacks.onUndelivered)
+    {
+        m_callbacks.onUndelivered(std::move(waiting));
+    }
     if (m_callbacks.onClosed)
     {
         m_callbacks.onClosed();

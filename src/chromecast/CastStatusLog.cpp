@@ -53,8 +53,6 @@ void CastStatusLog::OnCommand(const std::string& device, const std::string& comm
 
 void CastStatusLog::OnStatus(const std::string& device, const CastPlaybackStatus& status)
 {
-    Log::Debug(LogCategory::Cast, "poll {}: {}", device, Describe(status));
-
     const auto now = Clock::now();
     std::lock_guard lock(m_mutex);
     auto& state = m_devices[device];

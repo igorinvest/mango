@@ -77,6 +77,18 @@ void OpenStreamLog(
     GlobalLogger().Open(streamId, streamFolder / kStreamLogFileName, std::move(header));
 }
 
+void OpenAppLog(const std::filesystem::path& folder)
+{
+    static std::once_flag opened;
+    std::call_once(opened, [&folder] {
+        std::error_code error;
+        std::filesystem::create_directories(folder, error);
+        const auto path = folder / kAppLogFileName;
+        std::filesystem::rename(path, folder / kPreviousAppLogFileName, error);
+        GlobalLogger().OpenMain(path, {HeaderLine()});
+    });
+}
+
 void CloseStreamLog(const std::string& streamId) { GlobalLogger().Close(streamId); }
 
 StreamScope::StreamScope(std::string streamId) : m_previous(std::exchange(currentStream, std::move(streamId))) {}

@@ -61,11 +61,17 @@ class PeerConnections
 
         // The link that was up is gone (closed, lost or replaced).
         std::function<void(const std::string& peerId)> onLinkDown;
+
+        // The peer's new name is in the store. Not called for the name in
+        // a hello, which comes before onLinkUp.
+        std::function<void(const std::string& peerId)> onPeerRenamed;
     };
 
     // Signals go through path: local signaling for a peer seen on this
     // network, else the service.
-    PeerConnections(Mode mode, SessionThread& thread, const DeviceIdentity& identity, const PeerStore& peers,
+    // The peers' names in the store follow what they tell (see
+    // PeerLinkContext::onPeerNamed).
+    PeerConnections(Mode mode, SessionThread& thread, const DeviceIdentity& identity, PeerStore& peers,
         SignalPath& path, Callbacks callbacks);
     ~PeerConnections();
 
@@ -73,6 +79,9 @@ class PeerConnections
     PeerConnections& operator=(const PeerConnections&) = delete;
 
     void SetAppVersion(std::string version) { m_context.appVersion = std::move(version); }
+
+    // Sent in later hellos, and to every Ready link now.
+    void SetDeviceName(const std::string& name);
 
     // Offer mode: offers to every peer that isn't connected.
     void OnSignalingReady();
@@ -93,6 +102,11 @@ class PeerConnections
 
     void CloseAll();
 
+    // The service went away (Local network only): closes the links whose
+    // signals went through it. Their peers are offered to again once
+    // they're seen on this network; local links stay.
+    void CloseServiceLinks();
+
     // Answer mode. Off: offers are ignored and the links they opened are
     // closed.
     void SetInboundAllowed(bool allowed);
@@ -102,6 +116,11 @@ class PeerConnections
 
     // The service couldn't deliver the signal sent with this request ID.
     void HandleSignalError(const std::string& requestId, const std::string& code);
+
+    // This side's offer or answer to peerId didn't get through on the
+    // local network: sent again through the service, or (Offer mode, with
+    // the service down) offered again once it's back.
+    void HandleUndelivered(const std::string& peerId, const std::string& payloadText);
 
     bool Ping(const std::string& peerId);
     bool Send(const std::string& peerId, const std::string& text);
@@ -131,6 +150,7 @@ class PeerConnections
     };
 
     void Offer(const PairedPeer& peer);
+    [[nodiscard]] bool IsOlderOffer(const std::string& peerId, const SdpPayload& offer) const;
     void Answer(const PairedPeer& peer, const SdpPayload& offer);
     void SendSdp(const SdpPayload& payload);
     void OnLinkChanged(const std::string& peerId);
@@ -138,14 +158,16 @@ class PeerConnections
     void NoteFailure(const std::string& peerId, Retry& retry);
     void ScheduleRetry(const std::string& peerId);
     void CloseLink(const std::string& peerId);
+    void RetryWhenReachable(const std::string& peerId);
     void NoteLinkDown(const std::string& peerId);
+    void OnPeerNamed(const std::string& peerId, const std::string& name);
 
     [[nodiscard]] std::shared_ptr<PeerLink> FindLink(const std::string& peerId) const;
     [[nodiscard]] bool IsNewSession(const std::string& sessionId);
 
     const Mode m_mode;
     SessionThread& m_thread;
-    const PeerStore& m_peers;
+    PeerStore& m_peers;
     SignalPath& m_path;
     Callbacks m_callbacks;
     PeerLinkContext m_context;
@@ -156,6 +178,8 @@ class PeerConnections
 
     // A signal's request ID → the peer it went to, to match an "offline" error.
     std::map<std::string, std::string> m_signalTargets;
+    // Answer mode: when the offer of each peer's current link was made.
+    std::map<std::string, std::int64_t> m_offerSentMs;
 
     // Session IDs already seen, so a replayed SDP is ignored.
     std::set<std::string> m_seenSessions;

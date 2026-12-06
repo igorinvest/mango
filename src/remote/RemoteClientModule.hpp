@@ -76,6 +76,10 @@ class RemoteClientModule final : public SignalingModule
     // Remote streaming went off: the pairing stops and every link closes.
     void CloseAll();
 
+    // The service went away (Local network only): pairing by link stops
+    // and the links that went through the service close.
+    void CloseServiceLinks();
+
     // The links are made by themselves; these are for a UI and tests.
     void Connect(const std::string& deviceId);
     void Disconnect(const std::string& deviceId);
@@ -107,6 +111,7 @@ class RemoteClientModule final : public SignalingModule
     void HandleServiceMessage(const std::string& type, const std::string& text) override;
     void HandleSdpSignal(const std::string& from, const std::string& payloadText) override;
     void HandlePairSignal(const std::string& from, const std::string& payloadText) override;
+    void HandleUndeliveredSdp(const std::string& to, const std::string& payloadText) override;
 
    private:
     void CreatePairing(const ModuleSetup& setup);

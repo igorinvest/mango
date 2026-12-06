@@ -53,6 +53,7 @@ void SignalingRouter::OnSignal(const std::string& text)
     const auto kind = signal ? signaling::Read<SignalKind>(signal->payload.str) : std::nullopt;
     if (!kind)
     {
+        Log::Debug(LogCategory::Remote, "ignored a signal that isn't one: {}", text.substr(0, 80));
         return;
     }
 
@@ -67,6 +68,20 @@ void SignalingRouter::OnSignal(const std::string& text)
     else if (kind->kind == "pair")
     {
         RoutePair(signal->from, signal->payload.str);
+    }
+}
+
+// An offer is the client module's, an answer the host module's.
+void SignalingRouter::OnUndelivered(const std::string& to, const std::string& payloadText)
+{
+    const auto kind = signaling::Read<SignalKind>(payloadText);
+    if (kind && kind->kind == "offer")
+    {
+        m_client.HandleUndeliveredSdp(to, payloadText);
+    }
+    else if (kind && kind->kind == "answer")
+    {
+        m_host.HandleUndeliveredSdp(to, payloadText);
     }
 }
 
@@ -94,8 +109,8 @@ void SignalingRouter::LogError(const std::string& text)
     const auto error = signaling::Read<signaling::Error>(text);
     if (error)
     {
-        Log::Warning(LogCategory::Remote, "signaling error {}{}", error->code,
-            error->message ? ": " + *error->message : std::string());
+        Log::Warning(LogCategory::Remote, "signaling error {}{} (request {})", error->code,
+            error->message ? ": " + *error->message : std::string(), signaling::RequestIdOf(*error).value_or("none"));
     }
 }
 

@@ -48,7 +48,7 @@ class RemoteCore
     [[nodiscard]] std::string GetStateJson() const;
 
     void SetAppVersion(const std::string& version);
-    void SetEnabled(bool enabled);
+    void SetMode(RemoteMode mode);
     void SetStreamingAllowed(bool allowed);
     void SetDeviceName(const std::string& name);
 
@@ -115,9 +115,12 @@ class RemoteCore
     void OnLanPaired(const LanPairing& pairing);
     [[nodiscard]] std::string PairedAs(const std::string& deviceId) const;
     void LoadModules();
-    void ApplyEnabled(bool enabled);
+    void ApplyMode(RemoteMode mode);
+    void StopEverything();
+    void StopService();
     void ApplyStreamingAllowed(bool allowed);
-    void Enable();
+    [[nodiscard]] bool CanPairByLink();
+    [[nodiscard]] std::vector<RemotePeerState> WithNearbyLinks(std::vector<RemotePeerState> peers) const;
     void OnHostPaired(const std::string& deviceId);
 
     [[nodiscard]] ModuleCallbacks HostCallbacks();
@@ -144,7 +147,7 @@ class RemoteCore
     // Null when RemoteOptions::localNetwork is off.
     std::unique_ptr<LocalNetwork> m_local;
 
-    bool m_enabled = false;
+    RemoteMode m_mode = RemoteMode::Off;
     bool m_streamingAllowed = true;
     std::string m_deviceName;
     std::string m_appVersion;

@@ -19,8 +19,9 @@ class WebSocketServer;
 namespace mango::remote
 {
 
-// This Mango's local signaling: a WebSocket server on its LAN address, at a
-// port the system picks (announced over mDNS), that carries what the
+// This Mango's local signaling: a WebSocket server on its LAN address, at
+// the port it's given or one of the next few, else one the system picks
+// (announced over mDNS), that carries what the
 // service would relay — signed signals and pairing steps (see
 // LocalMessages.hpp). The socket isn't trusted; it only has limits:
 // messages up to 64 KB, at most 8 connections, only the known types, and a
@@ -52,8 +53,9 @@ class LocalSignalingServer
     LocalSignalingServer(const LocalSignalingServer&) = delete;
     LocalSignalingServer& operator=(const LocalSignalingServer&) = delete;
 
-    // false when it can't listen there.
-    bool Start(const std::string& bindAddress);
+    // false when it can't listen there. On port, else (0, or taken) on
+    // one the system picks.
+    bool Start(const std::string& bindAddress, std::uint16_t port = 0);
     void Stop();
 
     [[nodiscard]] bool IsListening() const { return m_server != nullptr; }
@@ -73,6 +75,7 @@ class LocalSignalingServer
         SessionThread::TimerId timer = 0;
     };
 
+    [[nodiscard]] bool Listen(const std::string& bindAddress, std::uint16_t port);
     void OnClient(ConnectionId id, std::shared_ptr<rtc::WebSocket> socket);
     void Watch(ConnectionId id, const std::shared_ptr<rtc::WebSocket>& socket);
     void OnText(ConnectionId id, const std::string& text);

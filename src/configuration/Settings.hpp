@@ -69,6 +69,9 @@ public:
       {"streamStartDelayMs", 3000},
       {"streamStartReadyPercent", 10},
       {"autoplayNextInFolder", true},
+      // Where the HTTP server starts looking for a free port (see
+      // NetworkUtils::FindAvailablePort).
+      {"serverPort", 8080},
       {"listenOnlyWhileStreaming", true},
       // One video at a time, as before several streams (see OneStreamSetting).
       {"oneStreamAtATime", false},
@@ -77,13 +80,24 @@ public:
       // Made once on first start (see DlnaServerIdentity), so TVs keep
       // seeing the same server.
       {"dlnaServerUuid", std::nullopt},
-      // Remote streaming (see src/remote/RemoteStreaming.hpp). An unset
+      // Remote streaming (see src/remote/RemoteStreaming.hpp). Mode "off",
+      // "local" or "everywhere"; unset: from the older
+      // "remoteStreamingEnabled" (true: "everywhere"), else "off". An unset
       // name is the host name. No signaling URL: stays disconnected.
       // remoteStreamingAllowed false refuses paired devices' connections
       // (pairing still works, and turns it back on).
-      {"remoteStreamingEnabled", false},
+      {"remoteStreamingMode", std::nullopt},
       {"remoteStreamingAllowed", true},
       {"remoteDeviceName", std::nullopt},
+      // Where local signaling starts looking for a free port (see
+      // src/remote/local/LocalNetwork.cpp). Like serverPort.
+      {"remoteLocalPort", 8180},
+      // How many ports from there local signaling tries before the system
+      // picks one (1 to 100).
+      {"remoteLocalPortAttempts", 10},
+      // The longest wait between tries to reach a source that's offline,
+      // in seconds (see src/remote/link/PeerConnections.cpp).
+      {"remoteRetryMaxSeconds", 900},
       {"remoteSignalingUrl", std::nullopt},
       // false: B always plays a peer's stream through its own relay, even
       // when the TV could fetch it from the peer (see

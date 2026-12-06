@@ -14,7 +14,8 @@
 // stream - inside a StreamScope - goes to that stream's log only; any other
 // line to every open stream log. With no stream open, lines only reach the
 // carry-over buffer that's written at the top of the next stream's log.
-// Debug builds also mirror every line to stderr. Never blocks on I/O.
+// The app's log (OpenAppLog) gets every line, streams' included. Debug
+// builds also mirror every line to stderr. Never blocks on I/O.
 //
 // Messages are formatted at the call site:
 //   Log::Info(LogCategory::Cast, "LOAD sent to {}: {}", device, title);
@@ -73,6 +74,10 @@ void Debug(std::string_view category, std::format_string<Args...> format, Args&&
     Format(LogLevel::Debug, category, format, std::forward<Args>(args)...);
 }
 
+// The engine, once per process: mango.log in folder, started over each
+// launch; the previous launch's stays as mango.previous.log.
+void OpenAppLog(const std::filesystem::path& folder);
+
 // StreamManager::StartStream, once the folder exists. streamDescription
 // (title, fastHash, tracks) goes into the file's header.
 void OpenStreamLog(
@@ -113,5 +118,7 @@ void SetAppVersion(std::string_view version);
 [[nodiscard]] std::optional<LogLevel> LevelFromString(std::string_view level);
 
 inline constexpr std::string_view kStreamLogFileName = "mango.log";
+inline constexpr std::string_view kAppLogFileName = "mango.log";
+inline constexpr std::string_view kPreviousAppLogFileName = "mango.previous.log";
 
 }  // namespace Log

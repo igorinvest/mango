@@ -63,6 +63,16 @@ struct HelloMessage
     int protocol = kProtocolVersion;
     std::string appVersion;
     InitiateExample initiateExample;
+    // The sender's device name, so a rename reaches paired peers. Empty
+    // from older versions.
+    std::string name;
+};
+
+// Sent on a Ready link when this device is renamed.
+struct NameMessage
+{
+    std::string type = "name";
+    std::string name;
 };
 
 // A peer's hello, as far as this version reads it. The example is kept as
@@ -72,6 +82,7 @@ struct PeerHello
     int protocol = 0;
     std::string appVersion;
     glz::raw_json initiateExample;
+    std::string name;
 };
 
 enum class Compatibility
@@ -89,7 +100,14 @@ namespace Hello
 [[nodiscard]] InitiateExample BuiltInInitiateExample();
 
 // This app's hello as JSON text.
-[[nodiscard]] std::string Make(const std::string& appVersion);
+[[nodiscard]] std::string Make(const std::string& appVersion, const std::string& deviceName);
+
+// A "name" message as JSON text.
+[[nodiscard]] std::string MakeName(const std::string& deviceName);
+
+// The name in a "name" message; std::nullopt when text isn't one or the
+// name is empty.
+[[nodiscard]] std::optional<std::string> ReadName(const std::string& text);
 
 // std::nullopt when text isn't a hello.
 [[nodiscard]] std::optional<PeerHello> Read(const std::string& text);
@@ -138,7 +156,14 @@ struct glz::meta<mango::remote::HelloMessage>
 {
     using T = mango::remote::HelloMessage;
     static constexpr auto value = object("type", &T::type, "protocol", &T::protocol, "appVersion",
-        &T::appVersion, "initiateExample", &T::initiateExample);
+        &T::appVersion, "initiateExample", &T::initiateExample, "name", &T::name);
+};
+
+template <>
+struct glz::meta<mango::remote::NameMessage>
+{
+    using T = mango::remote::NameMessage;
+    static constexpr auto value = object("type", &T::type, "name", &T::name);
 };
 
 template <>
@@ -146,5 +171,6 @@ struct glz::meta<mango::remote::PeerHello>
 {
     using T = mango::remote::PeerHello;
     static constexpr auto value =
-        object("protocol", &T::protocol, "appVersion", &T::appVersion, "initiateExample", &T::initiateExample);
+        object("protocol", &T::protocol, "appVersion", &T::appVersion, "initiateExample", &T::initiateExample,
+            "name", &T::name);
 };

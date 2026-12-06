@@ -45,6 +45,12 @@ struct SdpPayload
     std::string sessionId;
     std::int64_t ts = 0;  // Unix seconds
     std::string signature;
+    // When it was made, in Unix milliseconds, and later than any other
+    // this process made: orders one sender's offers, which can arrive out
+    // of order (one through the service, a later one on this network).
+    // Not signed (older peers verify the fields above only): a changed one
+    // can only get an offer ignored. 0 from an older peer.
+    std::int64_t sentMs = 0;
 };
 
 namespace SdpEnvelope
@@ -86,5 +92,5 @@ struct glz::meta<mango::remote::SdpPayload>
 {
     using T = mango::remote::SdpPayload;
     static constexpr auto value = object("kind", &T::kind, "sdp", &T::sdp, "from", &T::from, "to", &T::to,
-        "sessionId", &T::sessionId, "ts", &T::ts, "signature", &T::signature);
+        "sessionId", &T::sessionId, "ts", &T::ts, "signature", &T::signature, "sentMs", &T::sentMs);
 };

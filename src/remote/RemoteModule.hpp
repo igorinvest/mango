@@ -32,6 +32,10 @@ class SignalingModule
 
     // A "signal" whose payload is a pairing proof meant for this module.
     virtual void HandlePairSignal(const std::string& from, const std::string& payloadText) = 0;
+
+    // This module's offer (the client) or answer (the host) to `to` that
+    // didn't get through on the local network.
+    virtual void HandleUndeliveredSdp(const std::string& to, const std::string& payloadText) = 0;
 };
 
 // What a module gets once this device's key is loaded. Both modules share

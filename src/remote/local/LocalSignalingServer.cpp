@@ -15,25 +15,19 @@ LocalSignalingServer::LocalSignalingServer(SessionThread& thread, Callbacks call
 
 LocalSignalingServer::~LocalSignalingServer() { Stop(); }
 
-bool LocalSignalingServer::Start(const std::string& bindAddress)
+bool LocalSignalingServer::Start(const std::string& bindAddress, std::uint16_t port)
 {
     if (m_server)
     {
         return true;
     }
 
-    rtc::WebSocketServer::Configuration configuration;
-    configuration.port = 0;
-    configuration.bindAddress = bindAddress;
-    configuration.maxMessageSize = kMaxMessageBytes;
-    configuration.connectionTimeout = std::chrono::milliseconds(kFirstMessageTimeout);
-    try
+    if (port != 0 && !Listen(bindAddress, port))
     {
-        m_server = std::make_unique<rtc::WebSocketServer>(configuration);
+        Log::Info(LogCategory::Remote, "local signaling: port {} is taken; using another", port);
     }
-    catch (const std::exception& error)
+    if (!m_server && !Listen(bindAddress, 0))
     {
-        Log::Warning(LogCategory::Remote, "local signaling: can't listen on {}: {}", bindAddress, error.what());
         return false;
     }
 
@@ -51,6 +45,28 @@ bool LocalSignalingServer::Start(const std::string& bindAddress)
     });
     Log::Info(LogCategory::Remote, "local signaling: listening on {}:{}", bindAddress, m_port);
     return true;
+}
+
+bool LocalSignalingServer::Listen(const std::string& bindAddress, std::uint16_t port)
+{
+    rtc::WebSocketServer::Configuration configuration;
+    configuration.port = port;
+    configuration.bindAddress = bindAddress;
+    configuration.maxMessageSize = kMaxMessageBytes;
+    configuration.connectionTimeout = std::chrono::milliseconds(kFirstMessageTimeout);
+    try
+    {
+        m_server = std::make_unique<rtc::WebSocketServer>(configuration);
+        return true;
+    }
+    catch (const std::exception& error)
+    {
+        if (port == 0)
+        {
+            Log::Warning(LogCategory::Remote, "local signaling: can't listen on {}: {}", bindAddress, error.what());
+        }
+        return false;
+    }
 }
 
 void LocalSignalingServer::Stop()

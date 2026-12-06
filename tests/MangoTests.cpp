@@ -40,6 +40,7 @@
 #include "pipeline/library/external/ExternalSubtitleFinder.hpp"
 #include "pipeline/stream/target/StreamTarget.hpp"
 #include "pipeline/stream/target/StreamTargetResolver.hpp"
+#include "server/DashManifest.hpp"
 
 namespace fs = std::filesystem;
 
@@ -810,6 +811,29 @@ void LogCarryOver()
     }
 }
 
+// The app's log: every line, a stream's included; emptied when opened; it
+// leaves the carry-over to the next stream's log.
+void LogMainFile()
+{
+    TempFolder temp;
+    {
+        std::ofstream(temp.path / "app.log") << "last launch\n";
+    }
+    {
+        Logger logger(LoggerOptions{.carryOverLines = 5});
+        logger.OpenMain(temp.path / "app.log", {"app header"});
+        logger.Write(LogLevel::Info, "Engine", "startup");
+        logger.Open("s", temp.path / "s.log", {"stream header"});
+        logger.Write(LogLevel::Info, "Stream", "only s", "s");
+        logger.Close("s");
+        logger.Flush();
+    }
+    const auto app = ReadLines(temp.path / "app.log");
+    Check(!app.empty() && app[0] == "app header" && !Contains(app, "last launch"), "started over");
+    Check(Contains(app, "[Engine] startup") && Contains(app, "[Stream] only s"), "every line, a stream's too");
+    Check(Contains(ReadLines(temp.path / "s.log"), "[Engine] startup"), "the stream's log still gets the carry-over");
+}
+
 // Two streams at once: each line in its own stream's log, a line without
 // a stream (or of a stream without a log) in both.
 void LogPerStream()
@@ -1106,6 +1130,20 @@ void LibraryFolderJson()
     Check(json.contains(R"("folderId":"f1")") && !json.contains(R"("id")"), "written with folderId only");
 }
 
+// A live manifest ffmpeg is still writing gets the movie's length; a
+// finished one keeps its own.
+void DashManifestDuration()
+{
+    const std::string live = "<MPD\n\ttype=\"dynamic\"\n\tminimumUpdatePeriod=\"PT4S\">";
+    const auto withLength = DashManifest::WithKnownDuration(live, 1420);
+    Check(withLength.contains(R"(type="dynamic" mediaPresentationDuration="PT1420S")"), "the length added");
+    Check(DashManifest::WithKnownDuration(withLength, 1420) == withLength, "added once");
+    Check(DashManifest::WithKnownDuration(live, 0) == live, "unknown length: unchanged");
+
+    const std::string finished = "<MPD\n\ttype=\"static\"\n\tmediaPresentationDuration=\"PT30.0S\">";
+    Check(DashManifest::WithKnownDuration(finished, 1420) == finished, "a finished one keeps its own");
+}
+
 int main(int argc, char** argv)
 {
     const std::string filter = argc > 1 ? argv[1] : "";
@@ -1138,10 +1176,12 @@ int main(int argc, char** argv)
         {"ffmpeg DASH with external audio", FfmpegConvertsExternalAudioDash},
         {"ffmpeg HLS with external audio and subtitle", FfmpegConvertsExternalAudioHls},
         {"playback end classification", PlaybackEndClassification},
+        {"DASH manifest duration", DashManifestDuration},
         {"log line format", LogLineFormat},
         {"log level filtering", LogLevelFiltering},
         {"log size cap", LogSizeCap},
         {"log carry-over", LogCarryOver},
+        {"log main file", LogMainFile},
         {"log per stream", LogPerStream},
         {"log closes before delete", LogClosesBeforeDelete},
         {"stream folder names", StreamFolderNames},
