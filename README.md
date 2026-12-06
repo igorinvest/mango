@@ -9,7 +9,8 @@ library on its own TV, even over the internet: see [Remote streaming](#remote-st
 On Linux, Mango runs headless, as a console server or a systemd service: see [LINUX.md](LINUX.md).
 
 <img width="512" height="336" alt="Windows screenshot" src="https://github.com/user-attachments/assets/29a60d9f-9390-4df5-9b1e-6f8127dfc4ca" />
-<img width="526" height="382" alt="MacOS screenshot" src="https://github.com/user-attachments/assets/7e9eea11-d413-4c2e-89ef-e05f611930eb" />
+<img width="1165" height="788" alt="MacOS screenshot" src="https://github.com/user-attachments/assets/1bd44631-1d3d-45ea-9f5a-e07f40215bf7" />
+
 
 ## Why Mango? A lightweight alternative to Plex and Jellyfin
 
