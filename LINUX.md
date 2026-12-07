@@ -1,6 +1,6 @@
 # Mango on Linux
 
-On Linux, Mango runs headless: there's no desktop app, only the `mango` command. It runs in two ways, as the same program:
+On Linux, Mango comes as a desktop app, like on macOS and Windows (see the [README](README.md#linux)), and as `mango`, a command with no window. This page is about `mango`. It runs in two ways, as the same program:
 
 - **As a background service**: systemd runs Mango with no prompt, so it keeps serving after you log out.
 - **In a terminal** (over SSH, too): `mango` shows a `mango>` prompt where you type commands to add videos, pick a TV and play. While the service runs, the terminal connects to it and the commands run there.
@@ -107,7 +107,7 @@ On the other computer, run:
   join mango://pair?s=...&d=...
 ```
 
-On the other Mango, run that `join` command (in the macOS and Windows apps, paste the link into Enter Pairing Link). The link works once and expires after 10 minutes. `pair` also turns remote streaming on.
+On the other Mango, run that `join` command (in the apps, paste the link into Enter Pairing Link). The link works once and expires after 10 minutes. `pair` also turns remote streaming on.
 
 Both Mangos must be running while they pair. Run `remote` to check the result. The first Mango lists the other one under "My clients", and the other Mango lists the first under "My sources".
 

@@ -1,12 +1,12 @@
 # Mango Streaming Server
 
-A lightweight native app for macOS and Windows that turns your computer into a Chromecast/AirPlay
+A lightweight native app for macOS, Windows and Linux that turns your computer into a Chromecast/AirPlay
 streaming server for your local video library. Pick a video file in the app, and Mango serves it
 (transcoding on the fly when needed) to any Chromecast device on your network. TVs with DLNA but no
 Chromecast work too: see [DLNA TVs](#dlna-tvs). Pair two Mangos and each can play the other's
 library on its own TV, even over the internet: see [Remote streaming](#remote-streaming).
 
-On Linux, Mango runs headless, as a console server or a systemd service: see [LINUX.md](LINUX.md).
+On Linux, Mango also runs headless, as a console server or a systemd service: see [LINUX.md](LINUX.md).
 
 <img width="512" height="336" alt="Windows screenshot" src="https://github.com/user-attachments/assets/29a60d9f-9390-4df5-9b1e-6f8127dfc4ca" />
 <img width="1165" height="788" alt="MacOS screenshot" src="https://github.com/user-attachments/assets/1bd44631-1d3d-45ea-9f5a-e07f40215bf7" />
@@ -23,7 +23,7 @@ server platform, Mango is a lightweight alternative to Plex and Jellyfin:
   doesn't collect usage data or phone home: your library and what you watch stay on your
   computer and your local network. The only exception is remote streaming, which is off until
   you turn it on (see [Remote streaming](#remote-streaming)).
-- **Lightweight native app** — a small C++ engine inside a real macOS/Windows app, not a
+- **Lightweight native app** — a small C++ engine inside a real macOS, Windows or Linux app, not a
   self-hosted server you have to babysit, so it starts instantly and stays out of the way.
   Windows builds ship through the Microsoft Store with automatic updates; Mac App Store
   distribution is coming soon.
@@ -55,7 +55,7 @@ lightweight alternative for anyone who doesn't need a full media server just to 
 
 Get Mango for Windows from the
 [Microsoft Store](https://apps.microsoft.com/detail/9NRNZQHLVB5F), or grab the latest build for
-either platform from the [Releases](https://github.com/igorinvest/mango/releases) page.
+any platform from the [Releases](https://github.com/igorinvest/mango/releases) page.
 
 ### macOS
 
@@ -86,6 +86,17 @@ from the release, then:
    You only need to do this once.
 2. Double-click the `.msix` file → **Install**.
 
+### Linux
+
+Download `mango-desktop_<version>_amd64.deb` from the release, then:
+
+```sh
+sudo apt install ./mango-desktop_<version>_amd64.deb
+```
+
+It adds **Mango** to the app menu. To run Mango with no window, as a console server or a
+background service, install the `mango` package instead: see [LINUX.md](LINUX.md).
+
 ## Requirements
 
 **macOS**
@@ -100,9 +111,11 @@ from the release, then:
 - A Chromecast (or other Google Cast-compatible) device or a DLNA TV on the **same Wi-Fi network**
   as your PC
 
-**Linux** (headless, no desktop app)
+**Linux**
 
-- Ubuntu 24.04 or later, or Debian 13 or later, x64. Install with one command: see [LINUX.md](LINUX.md).
+- Ubuntu 24.04 or later, or Debian 13 or later, x64
+- A Chromecast (or other Google Cast-compatible) device or a DLNA TV on the **same Wi-Fi network**
+  as your PC
 
 ## Usage
 
@@ -227,7 +240,7 @@ marked offline.
   end, so the service can't read or change them.
 - If both networks block direct connections (some mobile and carrier-grade NAT networks do),
   the link fails with "Can't connect".
-- On Linux, remote streaming works from the `mango` command and the service: see
+- On Linux, remote streaming also works from the `mango` command and the service: see
   [LINUX.md](LINUX.md#remote-streaming). A Linux machine running the service is a handy
   always-on source.
 

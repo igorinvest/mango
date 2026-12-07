@@ -12,7 +12,7 @@ running. Mango gives you the best of both, and nothing to look after.
   needs it, audio and subtitles in your language, whole seasons that play on their own, and
   your library on a TV in another home.
 - **Nothing to maintain.** A native app for macOS, Windows and Linux that just runs. No containers,
-  no ports to open, no users to manage, and it updates itself.
+  no ports to open, no users to manage.
 
 ## Plays the way Chromecast was built to play
 
@@ -83,8 +83,7 @@ Jellyfin is free and open source, but you have to run it yourself: install the s
 Docker, create users, and set up port forwarding, a reverse proxy or a VPN to watch away from
 home. Then keep it all updated.
 
-Mango is a native app with zero setup. Remote streaming works without touching your router,
-and the Windows app updates itself through the Microsoft Store.
+Mango is a native app with zero setup. Remote streaming works without touching your router.
 
 ## What Mango doesn't do
 
