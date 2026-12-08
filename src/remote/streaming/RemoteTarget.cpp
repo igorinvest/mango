@@ -7,6 +7,7 @@
 
 #include "../../configuration/EncodingPreset.hpp"
 #include "../../configuration/VideoTranscodeMode.hpp"
+#include "../../file/Json.hpp"
 #include "../../pipeline/stream/profiles/SupportedFormats.hpp"
 
 namespace mango::remote::RemoteTarget
@@ -402,7 +403,7 @@ Fitted FitToExample(const InitiateTarget& mine, std::string_view exampleJson)
     InitiateAccepts accepts;
     if (example->contains("accepts"))
     {
-        std::ignore = glz::read<glz::opts{.error_on_unknown_keys = false}>(
+        std::ignore = glz::read<::Json::kLenient>(
             accepts, glz::write_json((*example)["accepts"]).value_or("{}"));
     }
 

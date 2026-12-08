@@ -1,13 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <glaze/glaze.hpp>
 #include <optional>
 #include <string>
 #include <vector>
 
-#include <glaze/glaze.hpp>
-
-#include "../../Engine.hpp"
+#include "pipeline/library/LibraryEntry.hpp"
 
 // The control messages B and A exchange over the data channel after hello.
 // Requests to A

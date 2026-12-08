@@ -1,5 +1,6 @@
 #include "RemotePlayback.hpp"
 
+#include "../../common/ErrorCode.hpp"
 #include "../../log/Log.hpp"
 #include "../../pipeline/stream/target/StreamTarget.hpp"
 #include "../signaling/SignalingMessages.hpp"
@@ -44,7 +45,7 @@ InitiateResult RemotePlayback::Initiate(
     const auto parts = RemoteEntryId::Parse(entryId);
     if (!parts)
     {
-        return Failed("unknown");
+        return Failed(ErrorCode::Unknown);
     }
 
     auto promise = std::make_shared<std::promise<InitiateResult>>();
@@ -65,7 +66,7 @@ InitiateResult RemotePlayback::Initiate(
     if (future.wait_for(kInitiateTimeout) != std::future_status::ready)
     {
         Log::Warning(LogCategory::Remote, "{}: no answer to initiate in {} s", entryId, kInitiateTimeout.count());
-        return Failed("peerTimeout");
+        return Failed(ErrorCode::PeerTimeout);
     }
     return future.get();
 }
@@ -77,7 +78,7 @@ void RemotePlayback::Send(const std::string& entryId, const Pending& pending, In
     const auto example = m_callbacks.example(pending.peerId);
     if (!example)
     {
-        pending.result->set_value(Failed("peerOffline"));
+        pending.result->set_value(Failed(ErrorCode::PeerOffline));
         return;
     }
 
@@ -98,7 +99,7 @@ void RemotePlayback::Send(const std::string& entryId, const Pending& pending, In
     m_pending.emplace(request.requestId, pending);
     if (!m_callbacks.send(pending.peerId, signaling::Write(request)))
     {
-        Fail(request.requestId, "peerOffline");
+        Fail(request.requestId, ErrorCode::PeerOffline);
     }
 }
 
@@ -129,11 +130,31 @@ void RemotePlayback::HandleTranscodeStatus(const std::string& peerId, const std:
         return;
     }
     const auto entryId = RemoteEntryId::Make(peerId, message->fastHash);
-    std::lock_guard lock(m_mutex);
-    if (const auto found = m_streams.find(entryId); found != m_streams.end())
     {
+        std::lock_guard lock(m_mutex);
+        const auto found = m_streams.find(entryId);
+        if (found == m_streams.end())
+        {
+            return;
+        }
         found->second.transcode =
             TranscodeStatus{.fastHash = entryId, .percent = message->percent, .error = message->error};
+    }
+    NotifyTranscode();
+}
+
+void RemotePlayback::SetTranscodeListener(std::function<void()> listener)
+{
+    std::lock_guard lock(m_listenerMutex);
+    m_transcodeListener = std::move(listener);
+}
+
+void RemotePlayback::NotifyTranscode()
+{
+    std::lock_guard lock(m_listenerMutex);
+    if (m_transcodeListener)
+    {
+        m_transcodeListener();
     }
 }
 
@@ -152,7 +173,7 @@ void RemotePlayback::OnLinkDown(const std::string& peerId)
     }
     for (const auto requestId : requestIds)
     {
-        Fail(requestId, "peerLinkLost");
+        Fail(requestId, ErrorCode::PeerLinkLost);
     }
     ForgetTranscodes(peerId);
 }
@@ -161,13 +182,21 @@ void RemotePlayback::OnLinkDown(const std::string& peerId)
 // like a stuck conversion.
 void RemotePlayback::ForgetTranscodes(const std::string& peerId)
 {
-    std::lock_guard lock(m_mutex);
-    for (auto& [entryId, stream] : m_streams)
+    bool forgot = false;
     {
-        if (stream.peerId == peerId)
+        std::lock_guard lock(m_mutex);
+        for (auto& [entryId, stream] : m_streams)
         {
-            stream.transcode.reset();
+            if (stream.peerId == peerId && stream.transcode)
+            {
+                stream.transcode.reset();
+                forgot = true;
+            }
         }
+    }
+    if (forgot)
+    {
+        NotifyTranscode();
     }
 }
 
@@ -176,7 +205,7 @@ void RemotePlayback::FailAll()
     auto pending = std::exchange(m_pending, {});
     for (auto& [requestId, entry] : pending)
     {
-        entry.result->set_value(Failed("peerLinkLost"));
+        entry.result->set_value(Failed(ErrorCode::PeerLinkLost));
     }
 }
 

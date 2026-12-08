@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <future>
+#include <glaze/glaze.hpp>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -13,24 +14,22 @@
 #include <thread>
 #include <vector>
 
-#include <glaze/glaze.hpp>
-
 #include "TestCheck.hpp"
+#include "network/NetworkUtils.hpp"
+#include "remote/RemoteCore.hpp"
+#include "remote/RemoteStreaming.hpp"
 #include "remote/identity/DeviceIdentity.hpp"
 #include "remote/local/LanPairing.hpp"
 #include "remote/local/LanPairingProof.hpp"
-#include "remote/RemoteStreaming.hpp"
 #include "remote/local/LocalAnnouncer.hpp"
 #include "remote/local/LocalBrowser.hpp"
 #include "remote/local/LocalSignalingServer.hpp"
 #include "remote/local/PairingThrottle.hpp"
 #include "remote/local/SignalPath.hpp"
-#include "remote/RemoteCore.hpp"
 #include "remote/push/PushReceiver.hpp"
 #include "remote/signaling/SignalingMessages.hpp"
-#include "server/NetworkUtils.hpp"
-#include "session/SessionThread.hpp"
 #include "remote/streaming/DirectPath.hpp"
+#include "threading/SessionThread.hpp"
 
 using namespace mango::remote;
 
@@ -759,7 +758,7 @@ struct FakePushPlayer final : PushPlayer
         }
         playing = mango::remote::PushPlayback{.target = target,
             .entryId = entryId,
-            .state = "playing",
+            .state = mango::remote::PushState::Playing,
             .positionSeconds = startSeconds,
             .durationSeconds = 100,
             .audioTrackId = 1,
@@ -965,7 +964,7 @@ void PushBetweenTwoEngines()
         "Mum's PC plays the home file from where asked");
     Check(WaitUntil([&] {
         const auto status = home.remote.Core().Targets().Status(mumId, "10.0.0.5:8009");
-        return status && status->state == "playing" && status->fastHash == "movie1";
+        return status && status->state == mango::remote::PushState::Playing && status->fastHash == "movie1";
     }, std::chrono::seconds(5)),
         "its status reaches the home Mac");
 

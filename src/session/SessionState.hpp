@@ -4,15 +4,21 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <tuple>
+#include <type_traits>
 #include <vector>
 
-#include "Engine.hpp"
+#include "pipeline/library/LibraryEntry.hpp"
+#include "pipeline/library/LibraryFolder.hpp"
+#include "pipeline/library/LibrarySections.hpp"
+#include "pipeline/stream/TranscodeStatus.hpp"
+#include "server/ServerStatus.hpp"
 
 namespace mango
 {
 
 // The parts of the session's state an app reads, each as its own JSON
-// snapshot (see Session::GetPartJson). A change marks its part dirty, and
+// snapshot (see Session::Get). A change marks its part dirty, and
 // the change handler is told which parts changed (see SessionParts).
 enum class SessionPart : std::uint32_t
 {
@@ -63,39 +69,13 @@ class SessionParts
 
 // Called on the session thread, never on the app's UI thread. Must return
 // quickly: hop to the UI thread, then read the changed parts there with
-// Session::GetPartJson.
+// Session::Get.
 using SessionChangedHandler = std::function<void(SessionParts changed)>;
 
 // "server": ServerStatus (see Engine.hpp).
 
-// One full-width section of the library grid: the videos added with Add
-// Movie (kind "manual", sectionId "manual"), one folder or subfolder of an added
-// folder (kind "folder"), or a paired device's library (kind "remote", sectionId
-// "remote:<deviceId>", breadcrumb the device's name). Sections come in display order for the
-// current sort; fastHashes are the videos directly inside, sorted too.
-// parentSectionId is the enclosing folder's section ("" for an added folder and for
-// "manual") — for search, which keeps a folder whose subfolders match.
-// sectionIds are stable across refreshes and launches (collapsed state is kept by
-// them in the apps).
-struct LibrarySection
-{
-    std::string sectionId;
-    std::string kind;
-    std::vector<std::string> breadcrumb;
-    std::string parentSectionId;
-    std::vector<std::string> fastHashes;
-};
-
-// What the folder scanner is doing (see Engine::GetLibraryScanStatusJson).
-struct LibraryScanInfo
-{
-    bool scanning = false;
-    std::string folderId;
-    std::string folderName;
-    int filesDone = 0;
-    int filesTotal = 0;
-    int foldersQueued = 0;
-};
+// What the folder scanner is doing (see Engine::GetLibraryScanStatus).
+using LibraryScanInfo = LibraryScanStatus;
 
 // The audio/subtitle tracks a file's card shows (subtitleTrackId -1 for
 // off). In LibraryState: only files with a pick not played yet (see
@@ -106,6 +86,8 @@ struct TrackChoice
     std::string fastHash;
     int audioTrackId = -1;
     int subtitleTrackId = -1;
+
+    bool operator==(const TrackChoice&) const = default;
 };
 
 // "library"
@@ -116,6 +98,8 @@ struct LibraryState
     std::vector<LibrarySection> sections;
     LibraryScanInfo scan;
     std::vector<TrackChoice> trackChoices;
+
+    bool operator==(const LibraryState&) const = default;
 };
 
 // "transcode": TranscodeStatus (see Engine.hpp).
@@ -132,6 +116,8 @@ struct SessionDevice
     std::string name;
     std::string ipAddress;
     int port = 0;
+
+    bool operator==(const SessionDevice&) const = default;
 };
 
 // "devices": the discovered Chromecasts, then the app's own player when it
@@ -143,6 +129,8 @@ struct DevicesState
     bool discovering = false;
     bool discoveryFailed = false;
     std::string selectedReceiverId;
+
+    bool operator==(const DevicesState&) const = default;
 };
 
 // "nowPlaying": what this session last started and what the selected TV
@@ -188,13 +176,16 @@ struct NowPlayingState
     double localStartSeconds = 0.0;
     std::uint64_t localPlaybackId = 0;
     bool localFullScreen = false;
-    // A paired Mango controls the pushed playback in the app's player:
-    // localCommand "play", "pause", "seek" (to localCommandSeconds) or
-    // "stop", applied once per localCommandId.
+    // A command for the app's player - from a paired Mango controlling the
+    // playback it pushed, or a skip over an intro or credits: localCommand
+    // "play", "pause", "seek" (to localCommandSeconds) or "stop", applied
+    // once per localCommandId.
     std::uint64_t localCommandId = 0;
     std::string localCommand;
     double localCommandSeconds = 0.0;
     bool shouldPreventSleep = false;
+
+    bool operator==(const NowPlayingState&) const = default;
 };
 
 // "autoplay": the next video of the section playing now (nextFastHash ""
@@ -208,6 +199,8 @@ struct AutoplayState
     std::string noNextReason;
     bool countdownActive = false;
     std::int64_t countdownDeadlineUnixMs = 0;
+
+    bool operator==(const AutoplayState&) const = default;
 };
 
 // "settings". librarySortOrder is "name" or "dateAdded".
@@ -219,6 +212,9 @@ struct SettingsState
     bool listenOnlyWhileStreaming = true;
     // "One video at a time", see Engine::GetOneStreamAtATime.
     bool oneStreamAtATime = false;
+    // "Skip intros and end credits in folders automatically", see
+    // Engine::GetSkipIntrosAndCredits.
+    bool skipIntrosAndCredits = false;
     // "Share library with TVs (DLNA)", see Engine::GetDlnaServerEnabled.
     bool dlnaServerEnabled = false;
     // What this Mango's own device list looks for (Session::
@@ -233,7 +229,7 @@ struct SettingsState
     bool logDebug = false;
     // The apps send some notices as system notifications while their window
     // isn't active (see SessionNotice::systemNotification).
-    bool showSystemNotifications = true;
+    bool showSystemNotifications = false;
 
     // Track preferences (see TrackPreferences): canonical language codes,
     // best first, and one of "off", "foreignAudioOnly", "always",
@@ -241,6 +237,8 @@ struct SettingsState
     std::vector<std::string> audioLanguages;
     std::string subtitleMode = "foreignAudioOnly";
     std::vector<std::string> subtitleLanguages;
+
+    bool operator==(const SettingsState&) const = default;
 };
 
 // Named values an app puts into a notice's text (a file name, a TV's name,
@@ -261,6 +259,8 @@ struct SessionNotice
     std::string fastHash;
     std::string time;
     bool systemNotification = false;
+
+    bool operator==(const SessionNotice&) const = default;
 };
 
 // "notice": the last 10 notices, newest last. noticeId increases with each,
@@ -269,6 +269,36 @@ struct SessionNotice
 struct NoticeState
 {
     std::vector<SessionNotice> notices;
+
+    bool operator==(const NoticeState&) const = default;
 };
+
+// Each SessionPart's struct, in SessionPart order (see Session::Get).
+using SessionPartTypes = std::tuple<ServerStatus, LibraryState, TranscodeStatus, DevicesState, NowPlayingState,
+    AutoplayState, SettingsState, NoticeState>;
+static_assert(std::tuple_size_v<SessionPartTypes> == static_cast<std::size_t>(SessionPart::Count));
+
+template <SessionPart part>
+using SessionPartType = std::tuple_element_t<static_cast<std::size_t>(part), SessionPartTypes>;
+
+namespace detail
+{
+template <typename T, std::size_t index = 0>
+consteval SessionPart PartOf()
+{
+    if constexpr (std::is_same_v<T, std::tuple_element_t<index, SessionPartTypes>>)
+    {
+        return static_cast<SessionPart>(index);
+    }
+    else
+    {
+        return PartOf<T, index + 1>();
+    }
+}
+}  // namespace detail
+
+// The part whose struct T is.
+template <typename T>
+inline constexpr SessionPart kSessionPartOf = detail::PartOf<T>();
 
 }  // namespace mango

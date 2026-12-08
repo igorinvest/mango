@@ -8,9 +8,9 @@
 #include <memory>
 #include <string>
 
-#include "../../Engine.hpp"
-#include "../../session/SessionThread.hpp"
 #include "PushMessages.hpp"
+#include "pipeline/TrackRequest.hpp"
+#include "threading/SessionThread.hpp"
 
 namespace mango::remote
 {

@@ -206,17 +206,13 @@ void PeerLink::WatchChannel(const std::shared_ptr<rtc::DataChannel>& channel, co
 {
     channel->onOpen([post] { post([](PeerLink& link) { link.OnChannelOpen(); }); });
     channel->onClosed([post] { post([](PeerLink& link) { link.OnChannelClosed(); }); });
-    channel->onMessage([post](rtc::message_variant message) {
-        if (auto* text = std::get_if<std::string>(&message))
+    channel->onMessage(
+        [post](rtc::binary binary)
         {
-            post([text = std::move(*text)](PeerLink& link) { link.OnText(text); });
-        }
-        else if (auto* binary = std::get_if<rtc::binary>(&message))
-        {
-            std::string bytes(reinterpret_cast<const char*>(binary->data()), binary->size());
+            std::string bytes(reinterpret_cast<const char*>(binary.data()), binary.size());
             post([bytes = std::move(bytes)](PeerLink& link) mutable { link.OnBinary(std::move(bytes)); });
-        }
-    });
+        },
+        [post](std::string text) { post([text = std::move(text)](PeerLink& link) { link.OnText(text); }); });
 }
 
 void PeerLink::Poster::operator()(std::function<void(PeerLink&)> task) const

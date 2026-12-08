@@ -8,6 +8,8 @@
 namespace mango
 {
 
+class RemoteStreaming;
+
 namespace remote
 {
 class RemoteCore;
@@ -20,7 +22,7 @@ class RemoteCore;
 class PeerReceiver final : public Receiver
 {
    public:
-    explicit PeerReceiver(Engine& engine);
+    explicit PeerReceiver(RemoteStreaming& remote);
 
     [[nodiscard]] std::string_view Kind() const override;
 
@@ -31,12 +33,12 @@ class PeerReceiver final : public Receiver
     // until the first.
     [[nodiscard]] CastPlaybackStatus QueryStatus(const ReceiverDevice& device) override;
 
-    // "Success", or "Unreachable" when the peer's link is down.
-    std::string Play(const ReceiverDevice& device) override;
-    std::string Pause(const ReceiverDevice& device) override;
-    std::string Stop(const ReceiverDevice& device) override;
-    std::string Seek(const ReceiverDevice& device, double positionSeconds) override;
-    std::string SetSubtitleTrack(const ReceiverDevice& device, const std::string& fastHash, int index) override;
+    // Success, or Unreachable when the peer's link is down.
+    CastCommandResult Play(const ReceiverDevice& device) override;
+    CastCommandResult Pause(const ReceiverDevice& device) override;
+    CastCommandResult Stop(const ReceiverDevice& device) override;
+    CastCommandResult Seek(const ReceiverDevice& device, double positionSeconds) override;
+    CastCommandResult SetSubtitleTrack(const ReceiverDevice& device, const std::string& fastHash, int index) override;
 
     std::string AskToPlay(const ReceiverDevice& device, const std::string& fastHash, double startSeconds,
         const TrackRequest& tracks) override;
@@ -55,9 +57,9 @@ class PeerReceiver final : public Receiver
     [[nodiscard]] static std::optional<TargetId> Parse(const std::string& receiverId);
     [[nodiscard]] remote::RemoteCore& Remote();
     [[nodiscard]] bool IsUp(const std::string& peerId);
-    std::string Control(const ReceiverDevice& device, const std::string& action, double seconds = 0.0);
+    CastCommandResult Control(const ReceiverDevice& device, const std::string& action, double seconds = 0.0);
 
-    Engine& m_engine;
+    RemoteStreaming& m_remote;
 };
 
 }  // namespace mango

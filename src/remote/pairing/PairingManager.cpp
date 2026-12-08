@@ -2,6 +2,7 @@
 
 #include <map>
 
+#include "../../common/Lookup.hpp"
 #include "../../log/Log.hpp"
 #include "../signaling/SdpEnvelope.hpp"
 
@@ -132,31 +133,33 @@ void PairingManager::OnSignalingLost()
 
 bool PairingManager::HandleMessage(const std::string& type, const std::string& text)
 {
-    if (type == "invite.opened")
+    using Handler = void (PairingManager::*)(const std::string&);
+    static constexpr NameTable<Handler, 3> kHandlers{{
+        {"invite.opened", &PairingManager::HandleInviteOpened},
+        {"invite.joined", &PairingManager::HandleInviteJoined},
+        {"invite.accepted", &PairingManager::HandleInviteAccepted},
+    }};
+    if (type == "error")
     {
-        HandleInviteOpened(text);
+        return HandleError(text);
     }
-    else if (type == "invite.joined")
+    const auto handler = Lookup(kHandlers, type);
+    if (handler)
     {
-        HandleInviteJoined(text);
+        (this->**handler)(text);
     }
-    else if (type == "invite.accepted")
-    {
-        HandleInviteAccepted(text);
-    }
-    else if (type == "error")
-    {
-        const auto error = signaling::Read<signaling::Error>(text);
-        if (!error || m_pending.requestId.empty() || signaling::RequestIdOf(*error) != m_pending.requestId)
-        {
-            return false;
-        }
-        Fail(FailureReason(error->code));
-    }
-    else
+    return handler.has_value();
+}
+
+// Only an error about the pending request is pairing's.
+bool PairingManager::HandleError(const std::string& text)
+{
+    const auto error = signaling::Read<signaling::Error>(text);
+    if (!error || m_pending.requestId.empty() || signaling::RequestIdOf(*error) != m_pending.requestId)
     {
         return false;
     }
+    Fail(FailureReason(error->code));
     return true;
 }
 

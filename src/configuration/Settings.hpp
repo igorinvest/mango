@@ -75,6 +75,8 @@ public:
       {"listenOnlyWhileStreaming", true},
       // One video at a time, as before several streams (see OneStreamSetting).
       {"oneStreamAtATime", false},
+      // Skipping intros and end credits in folders (see SkipSetting).
+      {"skipIntrosAndCredits", false},
       // DLNA media server (browse mode, see DlnaServerSetting). Off by default.
       {"dlnaServerEnabled", false},
       // Made once on first start (see DlnaServerIdentity), so TVs keep
@@ -109,5 +111,5 @@ public:
       // Debug-level lines in Release builds (see src/log/Log.cpp).
       {"logDebug", false},
       // The apps' system notifications (see src/session/SessionState.hpp).
-      {"showSystemNotifications", true}};
+      {"showSystemNotifications", false}};
 };

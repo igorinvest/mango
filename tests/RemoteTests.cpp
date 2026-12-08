@@ -1051,6 +1051,7 @@ struct FakeHost final : RemoteHost
         return true;
     }
     std::string CurrentStreamFastHash(const std::string&) override { return startedFastHash; }
+    void SetTranscodeListener(std::function<void(const std::string&)>) override {}
     mango::TranscodeStatus CurrentTranscode(const std::string&) override
     {
         return {.fastHash = startedFastHash, .percent = transcodePercent.load(), .error = {}};
@@ -1076,7 +1077,7 @@ struct FakeHost final : RemoteHost
 
 bool HasEntry(const LiveDevice& device, const std::string& entryId)
 {
-    return device.remote.GetLibraryEntriesJson().contains("\"" + entryId + "\"");
+    return std::ranges::contains(device.remote.GetLibraryEntries(), entryId, &mango::LibraryEntry::fastHash);
 }
 
 // Makes client a client of host and waits for their link; false (with a

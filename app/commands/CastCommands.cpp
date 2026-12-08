@@ -18,12 +18,12 @@ constexpr auto kCommandWait = 10s;
 
 mango::DevicesState Devices(const CommandContext& context)
 {
-    return context.watcher.Read<mango::DevicesState>(mango::SessionPart::Devices);
+    return context.watcher.Read<mango::DevicesState>();
 }
 
 mango::NowPlayingState NowPlaying(const CommandContext& context)
 {
-    return context.watcher.Read<mango::NowPlayingState>(mango::SessionPart::NowPlaying);
+    return context.watcher.Read<mango::NowPlayingState>();
 }
 
 // The TVs this console plays on: Chromecasts, DLNA TVs, and paired Mangos'

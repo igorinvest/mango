@@ -31,6 +31,8 @@ std::vector<TestCase> EncoderOptionTestCases();
 std::vector<TestCase> DlnaTestCases();
 // tests/StreamManagerTests.cpp
 std::vector<TestCase> StreamManagerTestCases();
+// tests/SkipTests.cpp: finding intros and end credits.
+std::vector<TestCase> SkipTestCases();
 #if defined(__linux__)
 // tests/ControlTests_Linux.cpp
 std::vector<TestCase> ControlTestCases();

@@ -222,6 +222,11 @@ class Library
     // Called after every change to the entries, the folders or the scan
     // status, on whichever thread made it and possibly with the library's
     // lock held: must not call back into Library.
+    // Sets the intro or the credits of each listed file (std::nullopt:
+    // none), and saves once if any changed. Files no longer in the library
+    // are skipped.
+    void SetSkipRanges(SkipKind kind, const std::vector<std::pair<std::string, std::optional<SkipRange>>>& ranges);
+
     void SetChangeListener(ChangeListener::Handler handler);
 
     // Called with the fastHashes of records evicted from the library (a

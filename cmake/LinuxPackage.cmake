@@ -1,6 +1,7 @@
 # Linux install layout, the systemd service and the .deb / tarball (CPack).
 #
 #   /usr/lib/mango/Mango            the engine with its console
+#   /usr/lib/mango/mango-fingerprint  audio fingerprints (skipping intros)
 #   /usr/lib/mango/ffmpeg, ffprobe  when MANGO_BUNDLE_FFMPEG is ON
 #   /usr/lib/mango/libva*.so.2      the bundled ffmpeg's libva (VAAPI)
 #   /usr/bin/mango -> ../lib/mango/Mango
@@ -17,6 +18,12 @@ include(GNUInstallDirs)
 set(MANGO_LIB_DIR "lib/mango")
 
 install(TARGETS Mango RUNTIME DESTINATION ${MANGO_LIB_DIR})
+
+# Fingerprints episodes' audio for skipping intros and credits; found next
+# to the app like the bundled ffmpeg (see ResolveBundledTool).
+if(MANGO_CONVERSION)
+    install(PROGRAMS "$<TARGET_FILE:MangoFingerprint>" DESTINATION ${MANGO_LIB_DIR})
+endif()
 
 if(MANGO_BUNDLE_FFMPEG)
     install(PROGRAMS

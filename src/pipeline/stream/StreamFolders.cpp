@@ -9,6 +9,7 @@
 #include "../../configuration/Settings.hpp"
 #include "../../file/File.hpp"
 #include "../../log/Log.hpp"
+#include "target/DeviceKind.hpp"
 
 namespace
 {
@@ -79,19 +80,19 @@ std::string NameOf(const StreamDevice& device)
 
 std::string RawName(const StreamDevice& device)
 {
-    if (device.kind == "chromecast" || device.kind == "dlna")
+    if (device.kind == DeviceKind::Chromecast || device.kind == DeviceKind::Dlna)
     {
         return NameOf(device);
     }
-    if (device.kind == "dlnaBrowse")
+    if (device.kind == DeviceKind::DlnaBrowse)
     {
         return "DLNA - " + device.id;
     }
-    if (device.kind == "local")
+    if (device.kind == DeviceKind::Local)
     {
         return "This computer";
     }
-    if (device.kind == "remote")
+    if (device.kind == DeviceKind::Remote)
     {
         return "Remote - " + NameOf(device);
     }

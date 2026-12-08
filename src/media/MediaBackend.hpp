@@ -15,6 +15,19 @@
 #include "MediaJob.hpp"
 #include "VideoEncoderOption.hpp"
 
+// The first audio track of input (a file or a playlist), decoded to raw
+// mono 16-bit little-endian PCM at sampleRate, into output. Errors go to
+// logFile.
+struct AudioDecodeRequest
+{
+    std::filesystem::path input;
+    std::filesystem::path output;
+    int sampleRate = 0;
+    std::filesystem::path logFile;
+    // Run at the lowest CPU and disk priority (see ChildProcess::RedirectOptions).
+    bool lowestPriority = false;
+};
+
 // Everything a conversion needs, already decided: StreamTargetResolver
 // picks copy or convert, sizes and bitrates; the backend only carries that
 // out. Outputs go into outputFolder under the names in StreamOutputLayout
@@ -33,6 +46,9 @@ struct ConversionRequest
     const StreamProfile& profile;
 
     std::filesystem::path outputFolder;
+
+    // Each progress report of the conversion; may be empty.
+    ConversionProgressCallback onProgress = nullptr;
 };
 
 // One built-in subtitle track to write as WebVTT.
@@ -109,6 +125,13 @@ class MediaBackend
     // Writes the image to output, synchronously. False when it couldn't.
     virtual bool ExtractCover(
         const FileRecord& file, const CoverSource& source, const std::filesystem::path& output) = 0;
+
+    // Decodes the request's audio, synchronously. False when the backend
+    // can't (no ffmpeg) or it failed.
+    [[nodiscard]] virtual bool DecodeAudio(const AudioDecodeRequest& /*request*/)
+    {
+        return false;
+    }
 
     // Starts the backend's own startup work (finding its tools, testing
     // encoders) in the background, so the first stream doesn't wait for it.

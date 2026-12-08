@@ -10,16 +10,6 @@ namespace fs = std::filesystem;
 namespace mango::cli
 {
 
-// Engine::GetLibraryScanStatusJson's shape.
-struct ScanStatus
-{
-    bool scanning = false;
-    std::string folderName;
-    int filesDone = 0;
-    int filesTotal = 0;
-    int foldersQueued = 0;
-};
-
 namespace
 {
 
@@ -118,14 +108,13 @@ void ShowMovie(Output& out, const mango::Engine& engine, const Args& args)
 
 void ListFolders(Output& out, const mango::Engine& engine)
 {
-    const auto folders =
-        ParseJson<std::vector<mango::LibraryFolderEntry>>(engine.GetLibraryFoldersJson());
-    if (!folders || folders->empty())
+    const auto folders = engine.GetLibraryFolders();
+    if (folders.empty())
     {
         out.Print("No folders added. Use add-folder <path>.");
         return;
     }
-    for (const auto& folder : *folders)
+    for (const auto& folder : folders)
     {
         out.Print("  {}  {}", folder.name, folder.rootPath);
     }
@@ -159,25 +148,22 @@ void AddFolder(Output& out, mango::Engine& engine, const Args& args)
 
 void ShowScanStatus(Output& out, const mango::Engine& engine)
 {
-    const auto status = ParseJson<ScanStatus>(engine.GetLibraryScanStatusJson());
-    if (!status || !status->scanning)
+    const auto status = engine.GetLibraryScanStatus();
+    if (!status.scanning)
     {
         out.Print("Not scanning.");
         return;
     }
-    out.Print("Scanning {}: {}/{} files, {} more folder(s) queued", status->folderName,
-        status->filesDone, status->filesTotal == 0 ? std::string("?") : std::to_string(status->filesTotal),
-        status->foldersQueued);
+    out.Print("Scanning {}: {}/{} files, {} more folder(s) queued", status.folderName, status.filesDone,
+        status.filesTotal == 0 ? std::string("?") : std::to_string(status.filesTotal), status.foldersQueued);
 }
 
 }  // namespace
 
 std::vector<mango::LibraryEntry> SortedLibrary(const mango::Engine& engine)
 {
-    auto entries = ParseJson<std::vector<mango::LibraryEntry>>(engine.GetLibraryEntriesJson())
-                       .value_or(std::vector<mango::LibraryEntry>{});
-    auto remote = ParseJson<std::vector<mango::LibraryEntry>>(engine.GetRemote().GetLibraryEntriesJson())
-                      .value_or(std::vector<mango::LibraryEntry>{});
+    auto entries = engine.GetLibraryEntries();
+    const auto remote = engine.GetRemote().GetLibraryEntries();
     entries.insert(entries.end(), remote.begin(), remote.end());
 
     // This device's videos first, then each paired device's.

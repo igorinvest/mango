@@ -5,38 +5,7 @@
 #include <set>
 #include <string>
 
-// What a player said about the media it was playing — player-neutral, so
-// Chromecast (see FromCastStatus) and a local AVPlayer go through the same
-// end-of-playback rule.
-enum class PlayerEndReason
-{
-    StillPlaying,  // playing, paused or buffering this server's stream
-    Ended,         // the player reached the end of the media (IDLE/FINISHED, AVPlayer's end)
-    Cancelled,     // stopped by someone (IDLE/CANCELLED, a Stop on the TV remote)
-    Interrupted,   // another LOAD replaced it (IDLE/INTERRUPTED)
-    Error,         // the player gave up (IDLE/ERROR)
-    SessionGone,   // the media session disappeared without saying why
-    OtherContent,  // the receiver now plays something this server didn't send
-    Unknown,       // nothing useful: unreachable, or a state not listed above
-};
-
-struct PlayerEnd
-{
-    PlayerEndReason reason = PlayerEndReason::Unknown;
-
-    // Where the player says it is, when it says so. The rule also uses the
-    // last position the app reported (PlaybackHistory) — a receiver whose
-    // session is gone reports none.
-    std::optional<double> positionSeconds;
-};
-
-enum class PlaybackEndKind
-{
-    Playing,
-    Finished,  // watched to the end — the app may start the next video
-    Stopped,   // ended any other way — never start the next video
-    Unknown,
-};
+#include "PlaybackEnd.hpp"
 
 // Decides whether playback of a file "finished" or "stopped", for the
 // apps' Play-next-in-folder. Both apps ask the engine, so the end-window
@@ -71,13 +40,9 @@ class PlaybackEndDetector
 
     static bool IsInEndWindow(double positionSeconds, double durationSeconds);
 
-    // A Chromecast status (Engine's state names, plus MEDIA_STATUS's
-    // idleReason) as a PlayerEnd. isFromThisServer is nullopt when the
-    // status didn't say which media plays — Unknown, not OtherContent.
-    static PlayerEnd FromCastStatus(const std::string& state, const std::string& idleReason,
-        std::optional<bool> isFromThisServer, double currentTimeSeconds);
-
-    // endReason "Ended"/"Stopped"/"Error" from a local player.
+    // endReason "Ended"/"Stopped"/"Error" from a local player. A
+    // Chromecast's status is turned into a PlayerEnd on its own side (see
+    // CastPlaybackEnd).
     static PlayerEnd FromLocalEnd(const std::string& endReason, double positionSeconds);
 
     // The app's Stop button: whatever the player says next about fastHash
@@ -88,7 +53,6 @@ class PlaybackEndDetector
     // A new stream of fastHash is starting — forgets its Stop mark.
     void BeginSession(const std::string& fastHash);
 
-    static std::string ToString(PlaybackEndKind kind);
 
    private:
     PlaybackEndDetector() = default;

@@ -8,9 +8,9 @@
 namespace mango
 {
 
-ReceiverRegistry::ReceiverRegistry(Engine& engine)
-    : m_chromecast(engine),
-      m_peer(engine),
+ReceiverRegistry::ReceiverRegistry(CastCommands& cast, RemoteStreaming& remote)
+    : m_chromecast(cast),
+      m_peer(remote),
       m_all{&m_chromecast, &m_dlna, &m_peer},
       m_scanned{&m_chromecast, &m_dlna}
 {

@@ -1,6 +1,7 @@
 #include "SignalingRouter.hpp"
 
 #include "../../log/Log.hpp"
+#include "MessageHandlers.hpp"
 #include "SdpEnvelope.hpp"
 #include "SignalingMessages.hpp"
 
@@ -57,18 +58,24 @@ void SignalingRouter::OnSignal(const std::string& text)
         return;
     }
 
-    if (kind->kind == "offer")
-    {
-        m_host.HandleSdpSignal(signal->from, signal->payload.str);
-    }
-    else if (kind->kind == "answer")
-    {
-        m_client.HandleSdpSignal(signal->from, signal->payload.str);
-    }
-    else if (kind->kind == "pair")
-    {
-        RoutePair(signal->from, signal->payload.str);
-    }
+    using Self = SignalingRouter;
+    static constexpr NameTable<MessageHandler<Self>, 3> kHandlers{{
+        {"offer", &PassText<&Self::RouteOffer>},
+        {"answer", &PassText<&Self::RouteAnswer>},
+        {"pair", &PassText<&Self::RoutePair>},
+    }};
+    Dispatch(kHandlers, *this, kind->kind, signal->from, signal->payload.str);
+}
+
+// Only a client offers, and only a host answers.
+void SignalingRouter::RouteOffer(const std::string& from, const std::string& payloadText)
+{
+    m_host.HandleSdpSignal(from, payloadText);
+}
+
+void SignalingRouter::RouteAnswer(const std::string& from, const std::string& payloadText)
+{
+    m_client.HandleSdpSignal(from, payloadText);
 }
 
 // An offer is the client module's, an answer the host module's.

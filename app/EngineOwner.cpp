@@ -11,13 +11,6 @@
 #include "console/ConsoleText.hpp"
 #include "media/VideoEncoderOption.hpp"
 
-// The part of GetSupportedFormatsJson the startup report reads. Outside the
-// anonymous namespace: glaze's reflection needs a type with linkage.
-struct ConversionList
-{
-    std::vector<VideoEncoderOption> conversion;
-};
-
 namespace mango::cli
 {
 
@@ -42,21 +35,21 @@ void PrintBanner(const mango::Engine& engine)
     }
 }
 
-// The "conversion" list of Engine::GetSupportedFormatsJson, one line.
+// The conversion list of Engine::GetSupportedFormats, one line.
 void PrintConversionOptions(const mango::Engine& engine, PlaylistType playlist)
 {
-    const auto list = ParseJson<ConversionList>(engine.GetSupportedFormatsJson(playlist));
+    const auto conversion = engine.GetSupportedFormats(playlist).conversion;
     const auto* protocol = playlist == PlaylistType::HLS ? "AirPlay (HLS)"
                            : playlist == PlaylistType::Progressive ? "DLNA (MPEG-TS)"
                                                                    : "Chromecast (DASH)";
-    if (!list || list->conversion.empty())
+    if (conversion.empty())
     {
         std::println("{} conversion: no working video encoder", protocol);
         return;
     }
 
     std::string text;
-    for (const auto& option : list->conversion)
+    for (const auto& option : conversion)
     {
         text += std::format("{}{} with {}{}{}", text.empty() ? "" : ", ", option.codec, option.encoder,
             option.software ? " (software)" : "", option.external ? " (system ffmpeg)" : "");

@@ -7,17 +7,18 @@
 #include <print>
 #include <vector>
 
-#include "../../file/Json.hpp"
+#include "../../configuration/StreamStartDelay.hpp"
 #include "../../file/File.hpp"
+#include "../../file/Json.hpp"
 #include "../../log/Log.hpp"
 #include "../../media/MediaBackend.hpp"
-#include "../../media/StreamOutputLayout.hpp"
-#include "target/StreamTargetResolver.hpp"
-#include "subtitles/SubtitleExtractor.hpp"
+#include "../MediaInfo.hpp"
+#include "../StreamId.hpp"
 #include "StreamDescription.hpp"
 #include "StreamFolders.hpp"
-#include "../StreamId.hpp"
-#include "../MediaInfo.hpp"
+#include "pipeline/stream/StreamOutputLayout.hpp"
+#include "subtitles/SubtitleExtractor.hpp"
+#include "target/StreamTargetResolver.hpp"
 
 namespace
 {
@@ -143,6 +144,7 @@ StreamManager::StreamManager()
 {
     LoadState();
     CleanUpFolders();
+    m_progressThread = std::jthread([this](const std::stop_token& stop) { ProgressLoop(stop); });
     m_cleanupThread = std::jthread([this](const std::stop_token& stop) { CleanUpLoop(stop); });
 }
 
@@ -329,7 +331,7 @@ void StreamManager::NoteDevice(const StreamOwner& owner, const StreamDevice& dev
 std::optional<double> StreamManager::GetTranscodeProgressPercent(const StreamOwner& owner)
 {
     std::lock_guard lock(m_mutex);
-    auto* stream = FindLocked(owner);
+    const auto* stream = FindLocked(owner);
 
     // A dead conversion reports as "nothing streaming", so the native apps
     // drop its stuck progress instead of showing it forever.
@@ -337,30 +339,45 @@ std::optional<double> StreamManager::GetTranscodeProgressPercent(const StreamOwn
     {
         return std::nullopt;
     }
+    return PercentOf(*stream);
+}
 
+std::vector<StreamProgress> StreamManager::GetStreamProgress()
+{
+    std::lock_guard lock(m_mutex);
+    std::vector<StreamProgress> streams;
+    for (const auto& [streamId, stream] : m_streams)
+    {
+        if (stream.info.failed)
+        {
+            continue;
+        }
+        const double converted = stream.info.completed ? static_cast<double>(stream.info.record.mediaInfo.durationSec)
+                                                       : stream.progressSeconds.value_or(0.0);
+        streams.push_back({.info = stream.info, .convertedSeconds = converted});
+    }
+    return streams;
+}
+
+double StreamManager::PercentOf(const Stream& stream)
+{
     // 100 regardless of the last progress report, which can lag the source
     // duration slightly.
-    if (stream->info.completed)
+    if (stream.info.completed)
     {
         return 100.0;
     }
 
-    const auto durationSec = stream->info.record.mediaInfo.durationSec;
-    const auto progressSeconds = stream->conversion ? stream->conversion->ProgressSeconds() : std::nullopt;
-    if (durationSec <= 0 || !progressSeconds)
+    const auto durationSec = stream.info.record.mediaInfo.durationSec;
+    if (durationSec <= 0 || !stream.progressSeconds)
     {
         return 0.0;
     }
-
-    const double percent = std::clamp((*progressSeconds / static_cast<double>(durationSec)) * 100.0, 0.0, 100.0);
-    LogProgress(*stream, percent);
-    return percent;
+    return std::clamp((*stream.progressSeconds / static_cast<double>(durationSec)) * 100.0, 0.0, 100.0);
 }
 
 void StreamManager::LogProgress(Stream& stream, double percent)
 {
-    // Progress is only known when someone asks (the apps poll it), so the
-    // 10% steps are logged from here.
     const int decile = static_cast<int>(percent / 10.0);
     if (decile <= stream.loggedProgressDecile)
     {
@@ -370,6 +387,101 @@ void StreamManager::LogProgress(Stream& stream, double percent)
     stream.loggedProgressDecile = decile;
     const Log::StreamScope scope(stream.info.streamId);
     Log::Debug(LogCategory::Transcode, "progress {:.0f}% of {}", percent, FastHashOf(stream.info));
+}
+
+// ---- Progress events ----------------------------------------------------------
+
+int StreamManager::AddProgressListener(ProgressListener listener)
+{
+    std::lock_guard lock(m_eventMutex);
+    const int id = m_nextListenerId++;
+    m_listeners.emplace(id, std::move(listener));
+    return id;
+}
+
+void StreamManager::RemoveProgressListener(int id)
+{
+    // Events go out with m_eventMutex held: none is still running after.
+    std::lock_guard lock(m_eventMutex);
+    m_listeners.erase(id);
+}
+
+ConversionProgressEvent StreamManager::EventOf(const Stream& stream)
+{
+    return {.streamId = stream.info.streamId,
+        .owner = stream.info.owner,
+        .fastHash = stream.info.record.fastHash,
+        .percent = PercentOf(stream),
+        .completed = stream.info.completed,
+        .failed = stream.info.failed,
+        .removed = false,
+        .inFolder = !stream.info.record.folderLocations.empty()};
+}
+
+void StreamManager::OnConversionProgress(const std::string& streamId, double convertedSeconds)
+{
+    ConversionProgressEvent event;
+    {
+        std::lock_guard lock(m_mutex);
+        auto* stream = FindByIdLocked(streamId);
+        // A late report after the end changes nothing.
+        if (!stream || stream->info.completed || stream->info.failed)
+        {
+            return;
+        }
+        stream->progressSeconds = convertedSeconds;
+        event = EventOf(*stream);
+        LogProgress(*stream, event.percent);
+    }
+    Announce(event);
+}
+
+void StreamManager::Announce(const ConversionProgressEvent& event)
+{
+    const double readyPercent = StreamStartDelaySetting::ReadyPercent();
+    std::lock_guard lock(m_eventMutex);
+    if (m_throttle.Offer(event, readyPercent, ProgressThrottle::Clock::now()))
+    {
+        DispatchLocked(event);
+    }
+    else
+    {
+        m_heldChanged = true;
+        m_eventWake.notify_all();
+    }
+    if (event.removed)
+    {
+        m_throttle.Forget(event.streamId);
+    }
+}
+
+void StreamManager::DispatchLocked(const ConversionProgressEvent& event)
+{
+    for (const auto& [id, listener] : m_listeners)
+    {
+        listener(event);
+    }
+}
+
+void StreamManager::ProgressLoop(const std::stop_token& stop)
+{
+    std::unique_lock lock(m_eventMutex);
+    while (!stop.stop_requested())
+    {
+        m_heldChanged = false;
+        if (const auto next = m_throttle.NextDue())
+        {
+            m_eventWake.wait_until(lock, stop, *next, [this] { return m_heldChanged; });
+        }
+        else
+        {
+            m_eventWake.wait(lock, stop, [this] { return m_heldChanged; });
+        }
+        for (const auto& event : m_throttle.TakeDue(ProgressThrottle::Clock::now()))
+        {
+            DispatchLocked(event);
+        }
+    }
 }
 
 std::expected<std::string, ConversionError> StreamManager::StartStream(const StreamOwner& owner,
@@ -454,7 +566,8 @@ std::expected<std::unique_ptr<Conversion>, ConversionError> StreamManager::Start
         .tracks = muxedTrackList,
         .targets = targetSpecs,
         .profile = target.profile,
-        .outputFolder = streamFolder};
+        .outputFolder = streamFolder,
+        .onProgress = [this, streamId](double seconds) { OnConversionProgress(streamId, seconds); }};
 
     auto conversion = MediaBackends::Get().StartConversion(
         request, [this, streamId](ConversionResult result) { OnConversionExit(streamId, result); });
@@ -508,24 +621,31 @@ void StreamManager::StopStream(const StreamOwner& owner)
 
 void StreamManager::RemoveStream(const StreamOwner& owner, const std::string& streamId)
 {
-    // Server threads read the streams on every request (see FindStream).
-    std::lock_guard lock(m_mutex);
-    auto* stream = FindLocked(owner);
-    if (!stream || stream->info.streamId != streamId)
+    ConversionProgressEvent event;
     {
-        return;
-    }
+        // Server threads read the streams on every request (see FindStream).
+        std::lock_guard lock(m_mutex);
+        auto* stream = FindLocked(owner);
+        if (!stream || stream->info.streamId != streamId)
+        {
+            return;
+        }
 
-    {
-        const Log::StreamScope scope(streamId);
-        Log::Info(LogCategory::Stream, "stopped {}", FastHashOf(stream->info));
-    }
+        {
+            const Log::StreamScope scope(streamId);
+            Log::Info(LogCategory::Stream, "stopped {}", FastHashOf(stream->info));
+        }
 
-    // Closed now: the clean-up can't delete the folder while a file in it is
-    // open (Windows).
-    Log::CloseStreamLog(streamId);
-    m_streams.erase(owner.key);
-    SaveStateLocked();
+        event = EventOf(*stream);
+        event.removed = true;
+
+        // Closed now: the clean-up can't delete the folder while a file in
+        // it is open (Windows).
+        Log::CloseStreamLog(streamId);
+        m_streams.erase(owner.key);
+        SaveStateLocked();
+    }
+    Announce(event);
 }
 
 void StreamManager::StopUnusedStreams() { StopStreamsUnusedSince(std::chrono::system_clock::now() - kUnusedFor); }
@@ -589,23 +709,28 @@ void StreamManager::StopOtherStreams(const StreamOwner& owner)
 
 void StreamManager::OnConversionExit(const std::string& streamId, ConversionResult result)
 {
-    std::lock_guard lock(m_mutex);
-    auto* stream = FindByIdLocked(streamId);
-    if (!stream)
+    ConversionProgressEvent event;
     {
-        return;
+        std::lock_guard lock(m_mutex);
+        auto* stream = FindByIdLocked(streamId);
+        if (!stream)
+        {
+            return;
+        }
+
+        auto& info = stream->info;
+        info.completed = result.has_value();
+        // Also set when StopStream stops it on purpose — harmless, as the
+        // stream is removed right after.
+        info.failed = !result.has_value();
+        info.error = result ? std::nullopt : std::optional(result.error());
+
+        const Log::StreamScope scope(streamId);
+        LogConversionExit(info, result);
+        SaveStateLocked();
+        event = EventOf(*stream);
     }
-
-    auto& info = stream->info;
-    info.completed = result.has_value();
-    // Also set when StopStream stops it on purpose — harmless, as the
-    // stream is removed right after.
-    info.failed = !result.has_value();
-    info.error = result ? std::nullopt : std::optional(result.error());
-
-    const Log::StreamScope scope(streamId);
-    LogConversionExit(info, result);
-    SaveStateLocked();
+    Announce(event);
 }
 
 void StreamManager::LogConversionExit(const StreamInfo& info, const ConversionResult& result)

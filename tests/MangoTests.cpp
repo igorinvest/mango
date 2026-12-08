@@ -5,42 +5,49 @@
 // clip they generate into a temp folder.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
-#include <iterator>
-#include <fstream>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <future>
+#include <glaze/glaze.hpp>
 #include <iostream>
+#include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
-#include <glaze/glaze.hpp>
-
+#include "Engine.hpp"
 #include "FakeMediaBackend.hpp"
 #include "TestCheck.hpp"
+#include "chromecast/CastPlaybackEnd.hpp"
 #include "file/File.hpp"
 #include "file/Serialization.hpp"
 #include "log/Logger.hpp"
-#include "media/StreamOutputLayout.hpp"
+#include "media/ffmpeg/FFmpegWrapper.hpp"
+#include "media/ffmpeg/FfmpegBackend.hpp"
+#include "media/ffmpeg/conversion/FFmpegArgumentFormatter.hpp"
+#include "media/ffmpeg/conversion/FfmpegConversion.hpp"
+#include "media/ffmpeg/conversion/FfmpegProgressReader.hpp"
 #include "media/ffmpeg/install/FFmpegInstalls.hpp"
 #include "media/ffmpeg/process/FFmpegProcess.hpp"
-#include "media/ffmpeg/FfmpegBackend.hpp"
-#include "media/ffmpeg/FFmpegWrapper.hpp"
-#include "media/ffmpeg/conversion/FfmpegConversion.hpp"
-#include "pipeline/playback/PlaybackEndDetector.hpp"
+#include "network/NetworkUtils.hpp"
 #include "pipeline/StreamId.hpp"
-#include "pipeline/stream/StreamFolders.hpp"
-#include "server/NetworkUtils.hpp"
-#include "server/RequestGuard.hpp"
-#include "server/SessionPolicy.hpp"
 #include "pipeline/library/external/ExternalAudioFinder.hpp"
 #include "pipeline/library/external/ExternalFileFinder.hpp"
 #include "pipeline/library/external/ExternalSubtitleFinder.hpp"
+#include "pipeline/playback/PlaybackEndDetector.hpp"
+#include "pipeline/stream/StreamFolders.hpp"
+#include "pipeline/stream/StreamOutputLayout.hpp"
 #include "pipeline/stream/target/StreamTarget.hpp"
 #include "pipeline/stream/target/StreamTargetResolver.hpp"
+#include "platform/PipeReader.hpp"
 #include "server/DashManifest.hpp"
+#include "server/RequestGuard.hpp"
+#include "server/SessionPolicy.hpp"
 
 namespace fs = std::filesystem;
 
@@ -187,12 +194,12 @@ void DeviceProfileJson()
 
 void ProgressParsing()
 {
-    const auto seconds = FfmpegConversion::ParseLatestOutTime(
+    const auto seconds = FfmpegProgressReader::ParseLatestOutTime(
         "frame=10\nout_time=00:00:01.000000\nprogress=continue\n"
         "frame=20\nout_time=01:02:03.500000\nprogress=continue\n");
     Check(seconds && *seconds == 3723.5, "latest out_time is parsed");
-    Check(!FfmpegConversion::ParseLatestOutTime("frame=1\n"), "no out_time gives nullopt");
-    Check(!FfmpegConversion::ParseLatestOutTime("out_time=N/A\n"), "N/A gives nullopt");
+    Check(!FfmpegProgressReader::ParseLatestOutTime("frame=1\n"), "no out_time gives nullopt");
+    Check(!FfmpegProgressReader::ParseLatestOutTime("out_time=N/A\n"), "N/A gives nullopt");
 }
 
 void LogClassification()
@@ -305,8 +312,9 @@ StreamProfile ProfileFor(PlaylistType playlist)
     return profile;
 }
 
+// progress, when given, gets each progress report.
 ConversionResult Convert(FfmpegBackend& backend, const FileRecord& file, const TrackList& tracks,
-    PlaylistType playlist, const fs::path& outputFolder)
+    PlaylistType playlist, const fs::path& outputFolder, std::vector<double>* progress = nullptr)
 {
     const auto profile = ProfileFor(playlist);
     StreamTargetSpecs targets;
@@ -331,7 +339,14 @@ ConversionResult Convert(FfmpegBackend& backend, const FileRecord& file, const T
             .tracks = tracks,
             .targets = targets,
             .profile = profile,
-            .outputFolder = outputFolder},
+            .outputFolder = outputFolder,
+            .onProgress =
+                [progress](double seconds) {
+                    if (progress)
+                    {
+                        progress->push_back(seconds);
+                    }
+                }},
         [&exited](ConversionResult result) { exited.set_value(result); });
     if (!conversion)
     {
@@ -347,13 +362,88 @@ ConversionResult Convert(FfmpegBackend& backend, const FileRecord& file, const T
 }
 
 ConversionResult Convert(FfmpegBackend& backend, const FileRecord& file, PlaylistType playlist,
-    const fs::path& outputFolder)
+    const fs::path& outputFolder, std::vector<double>* progress = nullptr)
 {
     return Convert(backend, file,
         {.videoTrack = file.mediaInfo.videos.front(),
             .audioTrack = file.mediaInfo.audios.front(),
             .subtitleTrack = std::nullopt},
-        playlist, outputFolder);
+        playlist, outputFolder, progress);
+}
+
+// A child's stdout comes through the pipe, which ends when the child exits.
+void ChildStdoutComesThroughThePipe()
+{
+    const auto* install = FFmpegInstalls::Primary();
+    Check(install != nullptr, "ffmpeg found");
+    if (!install)
+    {
+        return;
+    }
+    auto process = FFmpegProcess::Start(*install, {"-version"}, nullptr, std::nullopt, true);
+    auto pipe = process ? process->TakeStdoutPipe() : nullptr;
+    Check(pipe != nullptr, "the pipe's read end is handed over");
+    if (!pipe)
+    {
+        return;
+    }
+    Check(process->TakeStdoutPipe() == nullptr, "only once");
+
+    std::string output;
+    for (auto text = pipe->Read(); !text.empty(); text = pipe->Read())
+    {
+        output += text;
+    }
+    Check(output.starts_with("ffmpeg version"), "the child's stdout came through");
+    process->Wait();
+    Check(!process->IsRunning(), "the pipe ended with the child");
+}
+
+// ffmpeg still runs, so its progress pipe stays open: FinishReading gives
+// up instead of waiting, no report comes after it, and the reader goes
+// without waiting for the pipe.
+void ProgressReaderGivesUpOnAnOpenPipe()
+{
+    const auto* install = FFmpegInstalls::Primary();
+    Check(install != nullptr, "ffmpeg found");
+    if (!install)
+    {
+        return;
+    }
+    TempFolder temp;
+    auto process = FFmpegProcess::Start(*install,
+        {"-loglevel", "error", "-nostats", "-progress", "pipe:1", "-re", "-f", "lavfi", "-i",
+            "testsrc=size=64x64:rate=25:duration=30", "-f", "null", "-"},
+        nullptr, std::nullopt, true);
+    Check(process != nullptr, "ffmpeg started");
+    if (!process)
+    {
+        return;
+    }
+
+    auto reports = std::make_shared<std::atomic<int>>(0);
+    auto reader = std::make_unique<FfmpegProgressReader>(
+        temp.path / "progress.txt", [reports](double) { ++*reports; });
+    reader->Start(process->TakeStdoutPipe());
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (*reports == 0 && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    Check(*reports > 0, "progress comes while ffmpeg runs");
+
+    Check(!reader->FinishReading(std::chrono::milliseconds(100)), "a pipe still open: given up");
+    const int atGiveUp = *reports;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+    Check(*reports == atGiveUp, "no report after giving up");
+
+    const auto before = std::chrono::steady_clock::now();
+    reader.reset();
+    Check(std::chrono::steady_clock::now() - before < std::chrono::milliseconds(200),
+        "the reader goes without waiting for the pipe");
+
+    process->Stop();
 }
 
 void FfmpegConvertsDash()
@@ -364,10 +454,17 @@ void FfmpegConvertsDash()
 
     FfmpegBackend backend;
     const auto output = temp.path / "dash";
-    const auto result = Convert(backend, ClipRecord(clip), PlaylistType::DASH, output);
+    std::vector<double> progress;
+    const auto result = Convert(backend, ClipRecord(clip), PlaylistType::DASH, output, &progress);
     Check(result.has_value(), "DASH conversion completes");
     Check(fs::exists(output / "index.mpd"), "DASH manifest written");
     Check(fs::exists(output / "init_0.mp4"), "DASH init segment written");
+
+    Check(!progress.empty() && std::ranges::is_sorted(progress), "progress came, rising, before the end");
+    Check(!progress.empty() && std::abs(progress.back() - 3.0) < 0.2, "ending at the source's duration");
+    std::ifstream progressFile(output / FFmpegArgumentFormatter::kProgressFileName);
+    const std::string written{std::istreambuf_iterator<char>(progressFile), std::istreambuf_iterator<char>()};
+    Check(written.contains("out_time=") && written.contains("progress=end"), "progress.txt has every block");
 }
 
 void FfmpegConvertsHls()
@@ -658,41 +755,73 @@ void FfmpegConvertsExternalAudioHls() { FfmpegConvertsExternalAudio(PlaylistType
 
 // ---- PlaybackEndDetector ---------------------------------------------------
 
-PlaybackEndKind DecideCast(const std::string& state, const std::string& idleReason, double currentTime,
+PlaybackEndKind DecideCast(mango::CastPlaybackState state, std::optional<mango::IdleReason> idleReason, double currentTime,
     double duration, std::optional<double> lastReported, bool stoppedByUser = false)
 {
-    const auto end = PlaybackEndDetector::FromCastStatus(state, idleReason, true, currentTime);
+    const mango::CastPlaybackStatus status{.state = state,
+        .currentTimeSeconds = currentTime,
+        .isFromThisServer = true,
+        .idleReason = idleReason};
+    const auto end = mango::CastPlaybackEnd::FromStatus(status);
     return PlaybackEndDetector::Decide(end, duration, lastReported, stoppedByUser);
+}
+
+// The native apps read and send back the state by name.
+void CastPlaybackStateJsonUsesNames()
+{
+    const mango::CastPlaybackStatus playing{.state = mango::CastPlaybackState::Playing};
+    const auto json = glz::write_json(playing).value_or("");
+    Check(json.contains(R"("state":"Playing")"), "state written by name");
+
+    mango::CastPlaybackStatus read;
+    constexpr glz::opts lenient{.error_on_unknown_keys = false};
+    Check(!glz::read<lenient>(read, R"({"state":"Paused"})") && read.state == mango::CastPlaybackState::Paused,
+        "state read by name");
+    Check(static_cast<bool>(glz::read<lenient>(read, R"({"state":"Sleeping"})")), "an unknown state is an error");
+
+    const mango::CastPlaybackStatus finished{
+        .state = mango::CastPlaybackState::Idle, .idleReason = mango::IdleReason::Finished};
+    Check(glz::write_json(finished).value_or("").contains(R"("idleReason":"FINISHED")"), "idleReason written by name");
+    Check(!json.contains("idleReason"), "no idleReason: left out");
+    Check(!glz::read<lenient>(read, R"({"state":"Idle","idleReason":"ERROR"})") &&
+              read.idleReason == mango::IdleReason::Error,
+        "idleReason read by name");
 }
 
 void PlaybackEndClassification()
 {
     constexpr double episode = 45 * 60;  // window: last 81 s (3%)
 
-    Check(DecideCast("Playing", "", 100, episode, 98) == PlaybackEndKind::Playing, "playing");
-    Check(DecideCast("Idle", "FINISHED", 0, episode, episode - 2) == PlaybackEndKind::Finished,
+    Check(DecideCast(mango::CastPlaybackState::Playing, std::nullopt, 100, episode, 98) == PlaybackEndKind::Playing, "playing");
+    Check(DecideCast(mango::CastPlaybackState::Idle, mango::IdleReason::Finished, 0, episode, episode - 2) == PlaybackEndKind::Finished,
         "FINISHED near the end");
-    Check(DecideCast("Idle", "FINISHED", 0, episode, 20 * 60) == PlaybackEndKind::Stopped,
+    Check(DecideCast(mango::CastPlaybackState::Idle, mango::IdleReason::Finished, 0, episode, 20 * 60) == PlaybackEndKind::Stopped,
         "FINISHED at minute 20 (conversion died)");
-    Check(DecideCast("Idle", "FINISHED", episode - 1, episode, 20 * 60) == PlaybackEndKind::Finished,
+    Check(DecideCast(mango::CastPlaybackState::Idle, mango::IdleReason::Finished, episode - 1, episode, 20 * 60) == PlaybackEndKind::Finished,
         "FINISHED with the receiver's own end position");
-    Check(DecideCast("Idle", "", 0, episode, episode - 30) == PlaybackEndKind::Finished,
+    Check(DecideCast(mango::CastPlaybackState::Idle, std::nullopt, 0, episode, episode - 30) == PlaybackEndKind::Finished,
         "session gone right after the end window");
-    Check(DecideCast("Active", "", 0, episode, 10 * 60) == PlaybackEndKind::Stopped,
+    Check(DecideCast(mango::CastPlaybackState::Active, std::nullopt, 0, episode, 10 * 60) == PlaybackEndKind::Stopped,
         "session gone mid-episode");
-    Check(DecideCast("Idle", "CANCELLED", 0, episode, episode - 2) == PlaybackEndKind::Stopped,
+    Check(DecideCast(mango::CastPlaybackState::Idle, mango::IdleReason::Cancelled, 0, episode, episode - 2) == PlaybackEndKind::Stopped,
         "CANCELLED");
-    Check(DecideCast("Idle", "ERROR", 0, episode, episode - 2) == PlaybackEndKind::Stopped, "ERROR");
-    Check(DecideCast("Idle", "FINISHED", 0, episode, episode - 2, true) == PlaybackEndKind::Stopped,
+    Check(DecideCast(mango::CastPlaybackState::Idle, mango::IdleReason::Error, 0, episode, episode - 2) == PlaybackEndKind::Stopped, "ERROR");
+    Check(DecideCast(mango::CastPlaybackState::Idle, mango::IdleReason::Finished, 0, episode, episode - 2, true) == PlaybackEndKind::Stopped,
         "stopped by the user");
-    Check(DecideCast("Unreachable", "", 0, episode, episode - 2) == PlaybackEndKind::Unknown,
+    Check(DecideCast(mango::CastPlaybackState::Unreachable, std::nullopt, 0, episode, episode - 2) == PlaybackEndKind::Unknown,
         "unreachable");
 
-    const auto other = PlaybackEndDetector::FromCastStatus("Playing", "", false, 10);
+    const auto other =
+        mango::CastPlaybackEnd::FromStatus({.state = mango::CastPlaybackState::Playing,
+            .currentTimeSeconds = 10,
+            .isFromThisServer = false});
     Check(PlaybackEndDetector::Decide(other, episode, 100, false) == PlaybackEndKind::Stopped,
         "other content took over");
 
-    const auto noMedia = PlaybackEndDetector::FromCastStatus("Playing", "", std::nullopt, 100);
+    const auto noMedia =
+        mango::CastPlaybackEnd::FromStatus({.state = mango::CastPlaybackState::Playing,
+            .currentTimeSeconds = 100,
+            .hasMediaInfo = false});
     Check(PlaybackEndDetector::Decide(noMedia, episode, 100, false) == PlaybackEndKind::Unknown,
         "a status without media info (mid-seek) ends nothing");
 
@@ -899,6 +1028,20 @@ void SafePathSegments()
     Check(!RequestGuard::IsSafePathSegment("C:x"), "drive prefix");
     Check(!RequestGuard::IsSafePathSegment("a b"), "space");
     Check(!RequestGuard::IsSafePathSegment(std::string("a\0b", 3)), "NUL");
+}
+
+void ServedStreamFiles()
+{
+    for (const auto* name : {"manifest.mpd", "master.m3u8", "stream.m3u8", "stream_vtt.m3u8", "init_0.mp4",
+             "init.mp4", "seg_0_001.m4s", "stream0.m4s", "seg_00001.ts", "stream.ts", "3.vtt", "stream_vtt0.vtt"})
+    {
+        Check(StreamOutputLayout::IsServed(name), std::string("served: ") + name);
+    }
+    for (const auto* name : {"mango.log", "ffmpeg.log", "progress.txt", "direct-probe.txt", "skip-audio.pcm",
+             "skip-fingerprint.bin", "skip-ffmpeg.log", "manifest.mpd.tmp", ".mpd", "stream"})
+    {
+        Check(!StreamOutputLayout::IsServed(name), std::string("not served: ") + name);
+    }
 }
 
 void AllowedHosts()
@@ -1164,6 +1307,8 @@ int main(int argc, char** argv)
         {"ffmpeg progress parsing", ProgressParsing},
         {"ffmpeg log classification", LogClassification},
         {"fake backend", FakeBackendIsUsed},
+        {"child process: stdout through a pipe", ChildStdoutComesThroughThePipe},
+        {"progress reader: gives up on an open pipe", ProgressReaderGivesUpOnAnOpenPipe},
         {"ffmpeg DASH conversion", FfmpegConvertsDash},
         {"ffmpeg HLS conversion", FfmpegConvertsHls},
         {"ffmpeg missing file", FfmpegReportsMissingFile},
@@ -1175,6 +1320,7 @@ int main(int argc, char** argv)
         {"external audio merge", ExternalAudioMerge},
         {"ffmpeg DASH with external audio", FfmpegConvertsExternalAudioDash},
         {"ffmpeg HLS with external audio and subtitle", FfmpegConvertsExternalAudioHls},
+        {"cast playback state json", CastPlaybackStateJsonUsesNames},
         {"playback end classification", PlaybackEndClassification},
         {"DASH manifest duration", DashManifestDuration},
         {"log line format", LogLineFormat},
@@ -1188,6 +1334,7 @@ int main(int argc, char** argv)
         {"stream folder keeps only logs", StreamFolderKeepsOnlyLogs},
         {"stream folder clean-up plan", StreamFolderCleanUpPlan},
         {"request guard path segments", SafePathSegments},
+        {"stream route serves only stream files", ServedStreamFiles},
         {"request guard hosts", AllowedHosts},
         {"stream ID generation", StreamIdGeneration},
         {"stream ID from URL", StreamIdFromUrl},
@@ -1206,6 +1353,7 @@ int main(int argc, char** argv)
     std::ranges::move(EncoderOptionTestCases(), std::back_inserter(tests));
     std::ranges::move(DlnaTestCases(), std::back_inserter(tests));
     std::ranges::move(StreamManagerTestCases(), std::back_inserter(tests));
+    std::ranges::move(SkipTestCases(), std::back_inserter(tests));
 #if defined(__linux__)
     std::ranges::move(ControlTestCases(), std::back_inserter(tests));
 #endif

@@ -6,10 +6,20 @@
 #include <string>
 #include <vector>
 
-#include "Engine.hpp"
-#include "pipeline/playback/TrackPreferences.hpp"
+#include "chromecast/CastCommandResult.hpp"
+#include "chromecast/CastDevice.hpp"
+#include "common/ErrorCode.hpp"
+#include "configuration/TrackPreferences.hpp"
+#include "pipeline/TrackRequest.hpp"
+#include "pipeline/library/LibraryEntry.hpp"
+#include "pipeline/playback/PlaybackEnd.hpp"
+#include "pipeline/stream/StreamInitiation.hpp"
+#include "pipeline/stream/TranscodeStatus.hpp"
+#include "pipeline/stream/profiles/PlaylistType.hpp"
+#include "pipeline/stream/target/StreamDevice.hpp"
 #include "receivers/ReceiverDevice.hpp"
-#include "SessionState.hpp"
+#include "server/ServerStatus.hpp"
+#include "session/SessionState.hpp"
 
 namespace mango
 {
@@ -49,6 +59,7 @@ class SessionBackend
     virtual void SetAutoplayNextInFolder(bool enabled) = 0;
     virtual void SetListenOnlyWhileStreaming(bool enabled) = 0;
     virtual void SetOneStreamAtATime(bool enabled) = 0;
+    virtual void SetSkipIntrosAndCredits(bool enabled) = 0;
     virtual void SetDlnaServerEnabled(bool enabled) = 0;
     // kind as in Session::SetDeviceKindEnabled, already checked.
     virtual void SetDeviceKindEnabled(const std::string& kind, bool enabled) = 0;
@@ -76,20 +87,26 @@ class SessionBackend
     using RemoteNoticeListener = std::function<void(const std::string& code, const NoticeParams& params)>;
     virtual void SetRemoteNoticeListener(RemoteNoticeListener listener) = 0;
 
+    // Called on any thread each time the progress of a conversion the
+    // session shows may have changed: one on this computer, or the app's
+    // stream converting on a paired Mango. Must only note it. Pass an empty
+    // function to stop.
+    virtual void SetTranscodeListener(std::function<void()> listener) = 0;
+
     // True when no media tool (ffmpeg) was found, so nothing can be probed
     // or converted. Blocking: waits for the media backend's install stage.
     virtual bool MediaToolsMissing() { return false; }
 
     // Streams.
-    // tracks, deviceKey and device as in Engine::InitiateStreamJson.
+    // tracks, deviceKey and device as in Engine::InitiateStream.
     virtual StreamInitiation InitiateStream(const std::string& fastHash, const TrackRequest& tracks, PlaylistType playlist,
         const std::string& deviceKey, const StreamDevice& device) = 0;  // blocking
     virtual int StreamStartDelayMs() = 0;
     virtual bool IsStreamStartReady() = 0;
     virtual void ReportPlaybackProgress(
         const std::string& fastHash, double positionSeconds, int audioTrackId, int subtitleTrackId) = 0;
-    virtual std::string ClassifyCastEnd(const std::string& fastHash, const CastPlaybackStatus& status) = 0;
-    virtual std::string ClassifyLocalEnd(
+    virtual PlaybackEndKind ClassifyCastEnd(const std::string& fastHash, const CastPlaybackStatus& status) = 0;
+    virtual PlaybackEndKind ClassifyLocalEnd(
         const std::string& fastHash, double positionSeconds, const std::string& endReason) = 0;
     virtual void NotifyStoppedByUser(const std::string& fastHash) = 0;
 
@@ -115,14 +132,14 @@ class SessionBackend
 
     // Blocking.
     virtual CastPlaybackStatus QueryStatus(const ReceiverDevice& device) = 0;
-    virtual std::string Play(const ReceiverDevice& device) = 0;
-    virtual std::string Pause(const ReceiverDevice& device) = 0;
-    virtual std::string Stop(const ReceiverDevice& device) = 0;
-    virtual std::string Seek(const ReceiverDevice& device, double positionSeconds) = 0;
-    virtual std::string SetSubtitleTrack(const ReceiverDevice& device, const std::string& fastHash, int index) = 0;
+    virtual CastCommandResult Play(const ReceiverDevice& device) = 0;
+    virtual CastCommandResult Pause(const ReceiverDevice& device) = 0;
+    virtual CastCommandResult Stop(const ReceiverDevice& device) = 0;
+    virtual CastCommandResult Seek(const ReceiverDevice& device, double positionSeconds) = 0;
+    virtual CastCommandResult SetSubtitleTrack(const ReceiverDevice& device, const std::string& fastHash, int index) = 0;
 
     // ReceiverStart::LoadUrl devices. Blocking.
-    virtual std::string Load(const ReceiverDevice& device, const ReceiverLoadRequest& request) = 0;
+    virtual CastCommandResult Load(const ReceiverDevice& device, const ReceiverLoadRequest& request) = 0;
 
     // ReceiverStart::AskPeer devices: "" once it plays, else the error
     // ("busy", "notAllowed", "targetGone", "unavailable", "peerOffline", a
@@ -134,7 +151,7 @@ class SessionBackend
         (void)fastHash;
         (void)startSeconds;
         (void)tracks;
-        return "unavailable";
+        return ErrorCode::Unavailable;
     }
 };
 

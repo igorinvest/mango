@@ -5,8 +5,9 @@
 #include <optional>
 #include <string>
 
-#include "SessionBackend.hpp"
-#include "SessionState.hpp"
+#include "remote/push/PushState.hpp"
+#include "session/SessionBackend.hpp"
+#include "session/SessionState.hpp"
 
 namespace mango
 {
@@ -22,14 +23,11 @@ struct SessionTimings
     // The selected Chromecast's status.
     std::chrono::milliseconds castPollInterval{2000};
 
-    // Server status, transcode progress, sleep.
+    // Server status, sleep.
     std::chrono::milliseconds housekeepingInterval{1000};
 
     // Re-reading the library after it changed (a scan changes it per file).
     std::chrono::milliseconds libraryRefreshInterval{500};
-
-    // How often a fresh conversion's head start checks whether it's ready.
-    std::chrono::milliseconds streamReadyPollInterval{100};
 
     // Between one video's end and the next one's start.
     std::chrono::milliseconds autoplayCountdown{5000};
@@ -49,7 +47,7 @@ struct PushedPlayback
 {
     std::string receiverId;
     std::string entryId;
-    std::string state = "idle";
+    remote::PushState state = remote::PushState::Idle;
     double positionSeconds = 0.0;
     double durationSeconds = 0.0;
     int audioTrackId = -1;
@@ -62,7 +60,8 @@ struct PushedPlayback
 //
 // Commands return immediately; the work happens on the session's own
 // thread. The app learns what changed from the change handler and reads the
-// changed parts with GetPartJson (JSON of the structs in SessionState.hpp).
+// changed parts with Get (the structs in SessionState.hpp; see SessionJson
+// for them as JSON).
 class Session
 {
    public:
@@ -87,8 +86,11 @@ class Session
 
     void SetChangedHandler(SessionChangedHandler handler);
 
-    // Any thread. Every part has a snapshot from construction on.
-    [[nodiscard]] std::string GetPartJson(SessionPart part) const;
+    // One part's latest state: T is one of SessionPartTypes (ServerStatus,
+    // LibraryState, ...). Any thread. Every part has a snapshot from
+    // construction on.
+    template <typename T>
+    [[nodiscard]] T Get() const;
 
     // First start of an app on the session: its own saved last device id
     // and sort order, so nothing is lost. Applied once per installation.
@@ -179,6 +181,9 @@ class Session
     void SetListenOnlyWhileStreaming(bool enabled);
     // "One video at a time": applies from the next stream start.
     void SetOneStreamAtATime(bool enabled);
+    // "Skip intros and end credits in folders automatically": applies right
+    // away, from the next position the player reports.
+    void SetSkipIntrosAndCredits(bool enabled);
     // "Share library with TVs (DLNA)": applies right away.
     void SetDlnaServerEnabled(bool enabled);
     // Whether this Mango's own device list has a kind: "chromecast" and

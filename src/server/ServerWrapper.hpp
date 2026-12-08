@@ -7,8 +7,10 @@
 #include <string>
 #include <thread>
 
-#include "../Engine.hpp"
 #include "httplib.h"
+#include "pipeline/stream/StreamManager.hpp"
+#include "pipeline/stream/profiles/PlaylistType.hpp"
+#include "server/ServerStatus.hpp"
 
 // The media server renderers (Chromecast, AirPlay, DLNA) fetch streams and
 // covers from. GET-only, no control routes: the apps drive the engine
@@ -16,16 +18,21 @@
 // /remote/<peerId>/... forwards to a paired peer's server (see
 // remote/forwarding/RemoteLinkHandler.hpp). The one exception is /dlna/,
 // whose UPnP control is POSTed by TVs (see SetDlnaHandler).
+// A Progressive stream's stream.ts goes to the progressive handler (see
+// SetProgressiveHandler).
 class ServerWrapper
 {
 public:
     using RemoteHandler = std::function<void(const httplib::Request &, httplib::Response &)>;
+    using ProgressiveHandler = std::function<void(const httplib::Request&, httplib::Response&,
+        const FoundStream&, const std::string& streamId)>;
 
     ~ServerWrapper();
 
-    // Handles /remote/<peerId>/...; set before the first Listen. Without
-    // one, the route answers 404.
-    void SetRemoteHandler(RemoteHandler handler);
+    // Handles GET requests matching routePattern (a regex; /remote/<peerId>/...,
+    // see remote/forwarding/RemoteLinkHandler.hpp); set before the first
+    // Listen. Without one, nothing is routed there.
+    void SetRemoteHandler(std::string routePattern, RemoteHandler handler);
 
     // Listens on ip, at the first free port from the configured one up, on
     // a fresh httplib::Server and its own thread. Already listening on ip:
@@ -37,6 +44,11 @@ public:
     // dlna/server/DlnaMediaServer.hpp); set before the first Listen.
     // Without one, those routes answer 404.
     void SetDlnaHandler(RemoteHandler handler);
+
+    // Serves /stream/<id>/stream.ts of a Progressive (DLNA) stream, joined
+    // from its segments (see dlna/server/ProgressiveStream.hpp); set before
+    // the first Listen. Without one, that file answers 404.
+    void SetProgressiveHandler(ProgressiveHandler handler);
 
     // Stops listening and waits for the accept loop to end. No-op when not
     // listening.
@@ -68,6 +80,8 @@ private:
     std::thread m_listenThread;
     int m_port = 0;
     std::string m_ip;
+    std::string m_remoteRoutePattern;
     RemoteHandler m_remoteHandler;
     RemoteHandler m_dlnaHandler;
+    ProgressiveHandler m_progressiveHandler;
 };

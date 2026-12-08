@@ -2,19 +2,25 @@
 // on FakeMediaBackend: conversions end only when a test says so. Runs in
 // the temp data folder MangoTests.cpp's main sets.
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "FakeMediaBackend.hpp"
 #include "TestCheck.hpp"
 #include "log/Log.hpp"
 #include "pipeline/stream/StreamFolders.hpp"
+#include "pipeline/stream/ProgressThrottle.hpp"
 #include "pipeline/stream/StreamManager.hpp"
 
 namespace fs = std::filesystem;
+using namespace std::chrono_literals;
 
 namespace
 {
@@ -215,6 +221,163 @@ void OtherStreamsStop()
     Check(f.manager.FindStream(peer).has_value(), "the starting owner's own stays");
 }
 
+// ---- Progress events ----------------------------------------------------------
+
+ConversionProgressEvent Progress(double percent)
+{
+    return {.streamId = "s1", .owner = StreamOwner::App(), .fastHash = "h1", .percent = percent};
+}
+
+// At most one a second per stream; a held change goes out when its second
+// is up, with the latest value.
+void ThrottleHoldsChangesForASecond()
+{
+    ProgressThrottle throttle;
+    const auto t0 = ProgressThrottle::Clock::time_point{} + 100s;
+    Check(throttle.Offer(Progress(1.0), 50.0, t0), "a stream's first change goes out at once");
+    Check(!throttle.Offer(Progress(2.0), 50.0, t0 + 200ms), "the next within the second is held");
+    Check(!throttle.Offer(Progress(3.0), 50.0, t0 + 400ms), "and the one after it");
+    Check(throttle.NextDue() == t0 + 1s, "due when the second is up");
+    Check(throttle.TakeDue(t0 + 500ms).empty(), "not before");
+
+    const auto due = throttle.TakeDue(t0 + 1s);
+    Check(due.size() == 1 && due[0].percent == 3.0, "then the latest held change goes out");
+    Check(!throttle.NextDue(), "nothing is held after it");
+    Check(!throttle.Offer(Progress(4.0), 50.0, t0 + 1500ms), "the second starts again from there");
+    Check(throttle.Offer(Progress(5.0), 50.0, t0 + 2s), "a change a second later goes out at once");
+
+    ConversionProgressEvent other = Progress(1.0);
+    other.streamId = "s2";
+    Check(throttle.Offer(other, 50.0, t0 + 2100ms), "each stream has its own second");
+}
+
+// The moments a listener acts on are never held back.
+void ThrottleSendsKeyMomentsAtOnce()
+{
+    ProgressThrottle throttle;
+    const auto t0 = ProgressThrottle::Clock::time_point{} + 100s;
+    (void)throttle.Offer(Progress(5.0), 10.0, t0);
+    Check(!throttle.Offer(Progress(8.0), 10.0, t0 + 100ms), "below the ready percent: held");
+    Check(throttle.Offer(Progress(12.0), 10.0, t0 + 200ms), "reaching the ready percent: at once");
+    Check(!throttle.NextDue(), "and it replaces the held change");
+    Check(!throttle.Offer(Progress(15.0), 10.0, t0 + 300ms), "past it: held again");
+
+    auto completed = Progress(100.0);
+    completed.completed = true;
+    Check(throttle.Offer(completed, 10.0, t0 + 400ms), "completed: at once");
+
+    auto failed = Progress(20.0);
+    failed.failed = true;
+    Check(throttle.Offer(failed, 10.0, t0 + 500ms), "failed: at once");
+
+    auto removed = Progress(20.0);
+    removed.removed = true;
+    Check(throttle.Offer(removed, 10.0, t0 + 600ms), "removed: at once");
+}
+
+// Records one stream's events, from any thread.
+struct EventLog
+{
+    std::mutex mutex;
+    std::string streamId;
+    std::vector<ConversionProgressEvent> events;
+
+    void Add(const ConversionProgressEvent& event)
+    {
+        std::lock_guard lock(mutex);
+        if (event.streamId == streamId)
+        {
+            events.push_back(event);
+        }
+    }
+    std::vector<ConversionProgressEvent> Get()
+    {
+        std::lock_guard lock(mutex);
+        return events;
+    }
+};
+
+bool WaitFor(const std::function<bool()>& condition, std::chrono::milliseconds timeout)
+{
+    const auto end = std::chrono::steady_clock::now() + timeout;
+    while (!condition())
+    {
+        if (std::chrono::steady_clock::now() > end)
+        {
+            return false;
+        }
+        std::this_thread::sleep_for(10ms);
+    }
+    return true;
+}
+
+// A conversion's reports reach the listeners, throttled, and the getters
+// return the latest without asking the conversion.
+void ProgressReachesListeners()
+{
+    Fixture f;
+    EventLog log;
+    const int id = f.manager.AddProgressListener([&log](const ConversionProgressEvent& event) { log.Add(event); });
+
+    MediaInfo info{};
+    info.durationSec = 100;
+    const FileRecord file("h1", "/nowhere/h1.mkv", info);
+    {
+        std::lock_guard lock(log.mutex);
+        log.streamId = f.manager.StartStream(StreamOwner::App(), file, TrackList{},
+                                    StreamTargets::Resolve(PlaylistType::DASH), kLivingRoom)
+                           .value_or("");
+    }
+    auto* conversion = f.backend->lastConversion;
+
+    conversion->Report(2.0);
+    auto events = log.Get();
+    Check(events.size() == 1 && events[0].percent == 2.0 && events[0].owner == StreamOwner::App() &&
+              events[0].fastHash == "h1" && !events[0].completed,
+        "the first report goes out at once, saying whose stream it is");
+
+    conversion->progress = 50.0;
+    Check(f.manager.GetTranscodeProgressPercent(StreamOwner::App()) == 2.0,
+        "the getter returns the latest report, not the conversion's own value");
+
+    conversion->Report(4.0);
+    Check(log.Get().size() == 1, "the next within a second is held");
+    Check(WaitFor([&] { return log.Get().size() == 2; }, 3s) && log.Get().back().percent == 4.0,
+        "and goes out when its second is up");
+    Check(f.manager.GetTranscodeProgressPercent(StreamOwner::App()) == 4.0, "the getter has it too");
+
+    conversion->Report(6.0);
+    conversion->Finish({});
+    events = log.Get();
+    Check(events.size() == 3 && events.back().completed && events.back().percent == 100.0,
+        "completed goes out at once, replacing the held report");
+
+    f.manager.StopStream(StreamOwner::App());
+    Check(log.Get().size() == 4 && log.Get().back().removed, "stopping says the stream is gone");
+
+    f.manager.RemoveProgressListener(id);
+    (void)f.Start(StreamOwner::App(), "h2", kLivingRoom);
+    f.backend->lastConversion->Report(1.0);
+    Check(log.Get().size() == 4, "a removed listener hears nothing");
+}
+
+// A failed conversion says so at once.
+void FailureIsAnnounced()
+{
+    Fixture f;
+    EventLog log;
+    const int id = f.manager.AddProgressListener([&log](const ConversionProgressEvent& event) { log.Add(event); });
+    {
+        std::lock_guard lock(log.mutex);
+        log.streamId = f.Start(StreamOwner::App(), "h1", kLivingRoom);
+    }
+    f.backend->lastConversion->Report(1.0);
+    f.backend->lastConversion->Finish(std::unexpected(ConversionError::UnsupportedCodec));
+    const auto events = log.Get();
+    Check(events.size() == 2 && events.back().failed, "failed goes out at once");
+    f.manager.RemoveProgressListener(id);
+}
+
 }  // namespace
 
 std::vector<TestCase> StreamManagerTestCases()
@@ -229,5 +392,9 @@ std::vector<TestCase> StreamManagerTestCases()
         {"streams: lines go to their stream's log", LinesGoToTheirStreamsLog},
         {"streams: stopping deletes nothing until the clean-up", StoppingDeletesNothing},
         {"streams: the clean-up clears only the new stream's device", CleanUpClearsOnlyTheNewStreamsDevice},
+        {"progress: the throttle holds changes for a second", ThrottleHoldsChangesForASecond},
+        {"progress: the throttle sends key moments at once", ThrottleSendsKeyMomentsAtOnce},
+        {"progress: reports reach the listeners", ProgressReachesListeners},
+        {"progress: a failure is announced", FailureIsAnnounced},
     };
 }

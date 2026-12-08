@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "../../server/NetworkInterfaces.hpp"
+#include "network/NetworkInterfaces.hpp"
 
 namespace mango::remote
 {

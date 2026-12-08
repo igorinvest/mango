@@ -7,6 +7,7 @@
 #include <glaze/glaze.hpp>
 
 #include "EngineStreams.hpp"
+#include "common/ErrorCode.hpp"
 #include "log/Log.hpp"
 #include "pipeline/library/Library.hpp"
 #include "pipeline/playback/PlaybackEndDetector.hpp"
@@ -55,16 +56,12 @@ EngineRemoteHost::EngineRemoteHost(const Engine& engine, StreamingSession& sessi
 
 // Where the files live on this computer is none of the peer's business:
 // only the names of the folders holding them go.
+EngineRemoteHost::~EngineRemoteHost() { RemoveTranscodeListener(); }
+
 std::vector<LibraryEntry> EngineRemoteHost::SharedLibrary()
 {
-    constexpr glz::opts lenient{.error_on_unknown_keys = false};
-    std::vector<LibraryEntry> entries;
-    std::vector<LibraryFolderEntry> folders;
-    if (glz::read<lenient>(entries, m_engine.GetLibraryEntriesJson()) ||
-        glz::read<lenient>(folders, m_engine.GetLibraryFoldersJson()))
-    {
-        return {};
-    }
+    auto entries = m_engine.GetLibraryEntries();
+    const auto folders = m_engine.GetLibraryFolders();
     for (auto& entry : entries)
     {
         entry.folderNames = FolderNames(entry, folders);
@@ -99,7 +96,7 @@ remote::HostedStream EngineRemoteHost::StartStream(const std::string& fastHash, 
     const auto serverUrl = m_session.Open(owner);
     if (!serverUrl)
     {
-        payload.error = "noNetwork";
+        payload.error = ErrorCode::NoNetwork;
         return hosted;
     }
 
@@ -151,6 +148,32 @@ std::string EngineRemoteHost::CurrentStreamFastHash(const std::string& peerId)
 TranscodeStatus EngineRemoteHost::CurrentTranscode(const std::string& peerId)
 {
     return CurrentConversion::LocalStatus(StreamOwner::Remote(peerId));
+}
+
+void EngineRemoteHost::SetTranscodeListener(std::function<void(const std::string& peerId)> listener)
+{
+    RemoveTranscodeListener();
+    if (!listener)
+    {
+        return;
+    }
+    m_progressListenerId = StreamManager::GetInstance().AddProgressListener(
+        [listener = std::move(listener)](const ConversionProgressEvent& event)
+        {
+            if (const auto peerId = event.owner.PeerId())
+            {
+                listener(*peerId);
+            }
+        });
+}
+
+void EngineRemoteHost::RemoveTranscodeListener()
+{
+    if (m_progressListenerId != 0)
+    {
+        StreamManager::GetInstance().RemoveProgressListener(m_progressListenerId);
+        m_progressListenerId = 0;
+    }
 }
 
 std::string EngineRemoteHost::Title(const std::string& fastHash)

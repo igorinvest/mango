@@ -5,13 +5,13 @@
 #include <optional>
 #include <string>
 
-#include "../../session/SessionThread.hpp"
 #include "../identity/DeviceIdentity.hpp"
 #include "../signaling/SdpEnvelope.hpp"
 #include "../signaling/SignalingClient.hpp"
 #include "../signaling/SignalingMessages.hpp"
 #include "PairingProof.hpp"
 #include "PeerStore.hpp"
+#include "threading/SessionThread.hpp"
 
 namespace mango::remote
 {
@@ -117,7 +117,7 @@ class PairingManager
     void HandleInviteOpened(const std::string& text);
     void HandleInviteJoined(const std::string& text);
     void HandleInviteAccepted(const std::string& text);
-    void HandleError(const std::string& text);
+    [[nodiscard]] bool HandleError(const std::string& text);
 
     // Both sides, once the service introduced the peer.
     void Introduce(const signaling::PeerKey& peer);

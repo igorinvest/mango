@@ -37,7 +37,7 @@ struct PlaybackRecord
 
 // Owns every file's remembered playback position and tracks, and every rule
 // about them — clients only report positions (see Report) and read the
-// results back through Engine::GetLibraryEntriesJson. Stored in its own playback_history.json rather than on
+// results back through Engine::GetLibraryEntries. Stored in its own playback_history.json rather than on
 // FileRecord, since it changes every couple of seconds while something
 // plays and library.json holds everything else about every file.
 class PlaybackHistory

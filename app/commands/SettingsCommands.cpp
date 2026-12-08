@@ -35,7 +35,7 @@ std::string_view ListenMode(const mango::Engine& engine)
 
 mango::SettingsState Settings(const CommandContext& context)
 {
-    return context.watcher.Read<mango::SettingsState>(mango::SessionPart::Settings);
+    return context.watcher.Read<mango::SettingsState>();
 }
 
 }  // namespace
@@ -49,6 +49,8 @@ void PrintSettings(const CommandContext& context, Output& out)
     const auto settings = Settings(context);
     out.Print("  onevideo  {}   (on, off: a new video stops every other, a paired Mango's too)",
         OnOff(settings.oneStreamAtATime));
+    out.Print("  skip      {}   (on, off: skip the intro and end credits episodes of a folder share)",
+        OnOff(settings.skipIntrosAndCredits));
     out.Print("  dlna      {}   (on, off: share the library with TVs over DLNA)", OnOff(settings.dlnaServerEnabled));
     out.Print("  chromecasts {} (on, off: look for Chromecasts to play on)", OnOff(settings.searchChromecast));
     out.Print("  dlnatvs   {}   (on, off: look for DLNA TVs to play on)", OnOff(settings.searchDlna));
@@ -128,6 +130,17 @@ bool SetOneVideo(CommandContext& context, const std::string& value)
     return true;
 }
 
+bool SetSkip(CommandContext& context, const std::string& value)
+{
+    const auto enabled = ParseBool(value);
+    if (!enabled)
+    {
+        return false;
+    }
+    context.session().SetSkipIntrosAndCredits(*enabled);
+    return true;
+}
+
 bool SetDebugLog(CommandContext& context, const std::string& value)
 {
     const auto enabled = ParseBool(value);
@@ -144,7 +157,7 @@ void Set(CommandContext& context, const Args& args)
     if (args.size() != 2)
     {
         context.out().Print(
-            "Usage: set quality|mode|listen|onevideo|dlna|chromecasts|dlnatvs|debuglog <value>  (`settings` shows the "
+            "Usage: set quality|mode|listen|onevideo|skip|dlna|chromecasts|dlnatvs|debuglog <value>  (`settings` shows the "
             "values)");
         return;
     }
@@ -160,6 +173,11 @@ void Set(CommandContext& context, const Args& args)
     if (name == "onevideo")
     {
         context.out().Print("{}", SetOneVideo(context, value) ? "Saved. Applies to the next stream." : "Unknown value.");
+        return;
+    }
+    if (name == "skip")
+    {
+        context.out().Print("{}", SetSkip(context, value) ? "Saved. Applies now." : "Unknown value.");
         return;
     }
     if (name == "dlna")

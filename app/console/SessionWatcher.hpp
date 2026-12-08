@@ -33,9 +33,9 @@ class SessionWatcher
 
     // A part's current snapshot.
     template <typename T>
-    [[nodiscard]] T Read(mango::SessionPart part) const
+    [[nodiscard]] T Read() const
     {
-        return ParseJson<T>(m_session.GetPartJson(part)).value_or(T{});
+        return m_session.Get<T>();
     }
 
     // Waits until condition holds, re-checking at every change. Returns

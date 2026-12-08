@@ -1,28 +1,47 @@
 #pragma once
 
-#include <array>
 #include <chrono>
 #include <functional>
 #include <mutex>
 #include <string>
 
-#include "SessionState.hpp"
-#include "SessionThread.hpp"
+#include "session/SessionState.hpp"
+#include "threading/SessionThread.hpp"
 
 namespace mango
 {
 
-// Each part's latest JSON. Written on the session thread, read from any.
+// Each part's latest state. Written on the session thread, read from any.
 class SessionSnapshots
 {
    public:
-    // Returns whether json differs from what part held.
-    bool Store(SessionPart part, std::string json);
-    [[nodiscard]] std::string Get(SessionPart part) const;
+    // Returns whether value differs from what its part held; the first
+    // store of each part always counts as a change.
+    template <typename T>
+    bool Store(T value)
+    {
+        std::lock_guard lock(m_mutex);
+        auto& stored = std::get<T>(m_parts);
+        if (m_stored.Has(kSessionPartOf<T>) && stored == value)
+        {
+            return false;
+        }
+        stored = std::move(value);
+        m_stored |= kSessionPartOf<T>;
+        return true;
+    }
+
+    template <typename T>
+    [[nodiscard]] T Get() const
+    {
+        std::lock_guard lock(m_mutex);
+        return std::get<T>(m_parts);
+    }
 
    private:
     mutable std::mutex m_mutex;
-    std::array<std::string, static_cast<std::size_t>(SessionPart::Count)> m_json;
+    SessionPartTypes m_parts;
+    SessionParts m_stored;
 };
 
 // Coalesces changes: Mark() only notes the parts, and the handler gets every

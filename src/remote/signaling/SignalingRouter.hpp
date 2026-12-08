@@ -40,6 +40,8 @@ class SignalingRouter
 
    private:
     void OnSignal(const std::string& text);
+    void RouteOffer(const std::string& from, const std::string& payloadText);
+    void RouteAnswer(const std::string& from, const std::string& payloadText);
     void RoutePair(const std::string& from, const std::string& payloadText);
     static void LogError(const std::string& text);
 

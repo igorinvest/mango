@@ -37,6 +37,10 @@ using ConversionResult = std::expected<void, ConversionError>;
 using JobExitCallback = std::function<void(bool completedSuccessfully)>;
 using ConversionExitCallback = std::function<void(ConversionResult)>;
 
+// Fires from a backend thread each time a conversion reports how far into
+// the source it has written its outputs, in seconds.
+using ConversionProgressCallback = std::function<void(double convertedSeconds)>;
+
 // One running piece of backend work: a conversion, a subtitle extraction.
 class MediaJob
 {

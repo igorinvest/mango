@@ -2,14 +2,15 @@
 
 #include <algorithm>
 
+#include "common/ErrorCode.hpp"
 #include "configuration/Settings.hpp"
 #include "log/Log.hpp"
+#include "network/NetworkInterfaces.hpp"
 #include "pipeline/StreamId.hpp"
 #include "remote/RemoteCore.hpp"
+#include "remote/RemoteStreaming.hpp"
 #include "remote/streaming/DirectPath.hpp"
 #include "remote/streaming/RemoteEntryId.hpp"
-#include "remote/RemoteStreaming.hpp"
-#include "server/NetworkInterfaces.hpp"
 #include "server/StreamingSession.hpp"
 
 namespace mango
@@ -41,7 +42,7 @@ StreamInitiation FromResult(const remote::InitiateResult& result)
 {
     StreamInitiation payload;
     payload.success = result.success;
-    payload.error = result.success ? std::string() : (result.error.empty() ? "unknown" : result.error);
+    payload.error = result.success ? std::string() : (result.error.empty() ? ErrorCode::Unknown : result.error);
     payload.streamId = result.streamId;
     payload.streamAddress = result.streamAddress;
     payload.subtitleAddress = result.subtitleAddress;
@@ -90,7 +91,7 @@ StreamInitiation EngineRemote::Initiate(
     if (!serverUrl)
     {
         StreamInitiation failed;
-        failed.error = parts ? "noNetwork" : "unknown";
+        failed.error = parts ? ErrorCode::NoNetwork : ErrorCode::Unknown;
         return failed;
     }
 

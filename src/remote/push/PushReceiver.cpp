@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 
+#include "../../common/ErrorCode.hpp"
 #include "../../log/Log.hpp"
+#include "../signaling/MessageHandlers.hpp"
 #include "../signaling/SignalingMessages.hpp"
 #include "../streaming/RemoteEntryId.hpp"
 
@@ -60,31 +62,13 @@ std::shared_ptr<PushPlayer> PushReceiver::Player() const
 
 bool PushReceiver::HandleMessage(const std::string& peerId, const std::string& type, const std::string& text)
 {
-    if (type == "castRequest")
-    {
-        if (const auto request = signaling::Read<CastRequest>(text))
-        {
-            Request(peerId, *request);
-        }
-        return true;
-    }
-    if (type == "castControl")
-    {
-        if (const auto control = signaling::Read<CastControl>(text))
-        {
-            Control(peerId, *control);
-        }
-        return true;
-    }
-    if (type == "castSetSubtitle")
-    {
-        if (const auto message = signaling::Read<CastSetSubtitle>(text))
-        {
-            SetSubtitle(peerId, *message);
-        }
-        return true;
-    }
-    return false;
+    using Self = PushReceiver;
+    static constexpr NameTable<MessageHandler<Self>, 3> kHandlers{{
+        {"castRequest", &ReadThen<CastRequest, &Self::Request>},
+        {"castControl", &ReadThen<CastControl, &Self::Control>},
+        {"castSetSubtitle", &ReadThen<CastSetSubtitle, &Self::SetSubtitle>},
+    }};
+    return Dispatch(kHandlers, *this, type, peerId, text);
 }
 
 // ---- Links and targets ------------------------------------------------------
@@ -161,17 +145,17 @@ void PushReceiver::Request(const std::string& peerId, const CastRequest& request
     if (!m_callbacks.isAllowed(peerId))
     {
         Log::Info(LogCategory::Remote, "push from {} refused: not allowed", ShortId(peerId));
-        Answer(peerId, request.requestId, "notAllowed");
+        Answer(peerId, request.requestId, ErrorCode::NotAllowed);
         return;
     }
     if (!player)
     {
-        Answer(peerId, request.requestId, "unavailable");
+        Answer(peerId, request.requestId, ErrorCode::Unavailable);
         return;
     }
     if (!HasTarget(request.target))
     {
-        Answer(peerId, request.requestId, "targetGone");
+        Answer(peerId, request.requestId, ErrorCode::TargetGone);
         return;
     }
 
@@ -197,7 +181,7 @@ void PushReceiver::Request(const std::string& peerId, const CastRequest& request
                     m_callbacks.onNotice("pushStarted", peerId, entryId, targetName);
                     Schedule();
                 }
-                else if (error == "busy")
+                else if (error == ErrorCode::Busy)
                 {
                     m_callbacks.onNotice("pushRefused", peerId, entryId, targetName);
                 }
@@ -280,7 +264,7 @@ void PushReceiver::SendStatus(const std::string& peerId)
 
     const auto now = std::chrono::steady_clock::now();
     const bool due = !pushed.lastSent || Differs(*pushed.lastSent, status) ||
-                     (status.state == "playing" && now - pushed.sentAt >= kStatusInterval);
+                     (status.state == PushState::Playing && now - pushed.sentAt >= kStatusInterval);
     if (due)
     {
         m_callbacks.send(peerId, signaling::Write(status));

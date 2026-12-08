@@ -1,13 +1,14 @@
 #include "Receiver.hpp"
+#include "common/ErrorCode.hpp"
 
 namespace mango
 {
 
-std::string Receiver::Load(const ReceiverDevice& device, const ReceiverLoadRequest& request)
+CastCommandResult Receiver::Load(const ReceiverDevice& device, const ReceiverLoadRequest& request)
 {
     (void)device;
     (void)request;
-    return "Unreachable";
+    return CastCommandResult::Unreachable;
 }
 
 std::string Receiver::AskToPlay(
@@ -17,7 +18,7 @@ std::string Receiver::AskToPlay(
     (void)fastHash;
     (void)startSeconds;
     (void)tracks;
-    return "unavailable";
+    return ErrorCode::Unavailable;
 }
 
 }  // namespace mango

@@ -104,6 +104,12 @@ H.265 (HEVC) support for Chromecast.
 - `oneStreamAtATime`: **One video at a time** (`false` by default). When on, starting a video
   stops every other video Mango is streaming, a paired Mango's or a DLNA TV's too, and deletes its
   converted files.
+- `skipIntrosAndCredits`: **Skip intros and end credits** (`false` by default). When on, Mango
+  listens to episodes of a folder as it converts them, at the lowest priority, and finds the
+  intro and the end credits most of them share. From then on it skips them while they play: once
+  per playback, so seeking back plays them. Credits near the very end finish the episode, so the
+  next one starts. They're found once two episodes of a folder are converted, and only when the
+  same audio is in each; an episode without them plays as it is.
 - `dlnaServerEnabled`: **Share library with TVs (DLNA)** (`false` by default). While it's on, the
   HTTP port stays open whatever `listenOnlyWhileStreaming` says.
 - `dlnaServerUuid`: the ID TVs know Mango by when they browse it. Made on first use; leave it as
@@ -113,7 +119,7 @@ H.265 (HEVC) support for Chromecast.
   (AirPlay on macOS, This PC on Windows), and paired Mangos can't push to those either. A paired
   Mango's own devices are always listed.
 - `showSystemNotifications`: a notification when a video finishes while Mango's window isn't
-  in front (`true` by default).
+  in front (`false` by default).
 - `logDebug`: more detail in the logs, from the next launch (`false` by default).
 - `streamStartDelayMs`: how long Mango waits after starting the conversion before telling the
   TV to play (in milliseconds, up to `30000`). Raise it if playback fails or stalls right after

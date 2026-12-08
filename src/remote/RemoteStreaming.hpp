@@ -4,12 +4,15 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "RemoteMode.hpp"
 #include "RemoteState.hpp"
 
 namespace mango
 {
+
+struct LibraryEntry;
 
 namespace remote
 {
@@ -53,7 +56,7 @@ struct RemoteOptions
 // be each other's client and source at once, with a link per direction.
 //
 // Playing a remote video needs nothing from this class: its library entry
-// (see GetLibraryEntriesJson) goes through Engine's and Session's usual
+// (see GetLibraryEntries) goes through Engine's and Session's usual
 // calls, which start it on the peer and cast B's /remote/... URL.
 //
 // Commands return immediately; the work happens on its own thread. The app
@@ -142,10 +145,10 @@ class RemoteStreaming
     void RemoveSource(const std::string& deviceId);
     void PingSource(const std::string& deviceId);
 
-    // Every source's library, as a JSON array of LibraryEntry with
-    // remotePeerId set (see LibraryEntry). Fetched when the source
+    // Every source's library, each entry with remotePeerId set (see
+    // LibraryEntry). Fetched when the source
     // connects; it stays listed while its link is down. Any thread.
-    [[nodiscard]] std::string GetLibraryEntriesJson() const;
+    [[nodiscard]] std::vector<LibraryEntry> GetLibraryEntries() const;
 
     // ---- Pairing on the local network
 

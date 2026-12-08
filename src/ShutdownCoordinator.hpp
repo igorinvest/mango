@@ -21,7 +21,8 @@ class ShutdownCoordinator
     // Installs a handler for termination requests, which calls
     // StopActiveStream() then exits:
     // - macOS (ShutdownCoordinator_Apple.cpp): SIGTERM, for requests that
-    //   never go through AppKit (a raw `kill -TERM`, launchd, logout).
+    //   never go through AppKit (a raw `kill -TERM`, launchd, logout), and
+    //   SIGINT (Ctrl+C in the console).
     // - Linux (ShutdownCoordinator_Linux.cpp): SIGTERM (`systemctl stop`) and
     //   SIGINT (Ctrl+C in the console).
     // - Windows: a no-op.

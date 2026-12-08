@@ -5,19 +5,20 @@
 #include <string>
 #include <vector>
 
-#include "../../Engine.hpp"
 #include "../RemoteState.hpp"
+#include "PushState.hpp"
+#include "pipeline/TrackRequest.hpp"
 
 namespace mango::remote
 {
 
-// What a pushed playback looks like from B's session (see CastStatusMessage
+// What a pushed playback looks like from B's session (see PushState
 // for state).
 struct PushPlayback
 {
     std::string target;
     std::string entryId;
-    std::string state = "idle";
+    PushState state = PushState::Idle;
     double positionSeconds = 0.0;
     double durationSeconds = 0.0;
     int audioTrackId = -1;

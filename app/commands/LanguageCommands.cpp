@@ -3,19 +3,11 @@
 #include <chrono>
 #include <string_view>
 
+#include "configuration/TrackPreferences.hpp"
 #include "console/ConsoleText.hpp"
-#include "pipeline/playback/TrackPreferences.hpp"
 
 namespace mango::cli
 {
-
-// One item of Engine::GetLanguagesJson. Not in the anonymous namespace:
-// glaze's reflection needs a type with linkage.
-struct KnownLanguage
-{
-    std::string code;
-    std::string name;
-};
 
 namespace
 {
@@ -28,7 +20,7 @@ constexpr auto kUsage =
 
 mango::SettingsState Settings(const CommandContext& context)
 {
-    return context.watcher.Read<mango::SettingsState>(mango::SessionPart::Settings);
+    return context.watcher.Read<mango::SettingsState>();
 }
 
 std::string JoinCodes(const std::vector<std::string>& codes)
@@ -57,8 +49,7 @@ void ShowPreferences(const CommandContext& context)
 
 void ListLanguages(const CommandContext& context)
 {
-    const auto languages = ParseJson<std::vector<KnownLanguage>>(context.engine.GetLanguagesJson());
-    for (const auto& language : languages.value_or(std::vector<KnownLanguage>{}))
+    for (const auto& language : context.engine.GetLanguages())
     {
         context.out().Print("  {}  {}", language.code, language.name);
     }

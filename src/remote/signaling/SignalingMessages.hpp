@@ -6,6 +6,8 @@
 
 #include <glaze/glaze.hpp>
 
+#include "../../file/Json.hpp"
+
 // The signaling service's JSON messages (signal/README.md).
 // Incoming ones are read ignoring keys not listed here, so the service can
 // add fields. Every key is spelled out in a glz::meta at the end, so
@@ -111,18 +113,11 @@ struct SignalIn
     glz::raw_json payload;
 };
 
-inline constexpr glz::opts kLenient{.error_on_unknown_keys = false};
-
 // std::nullopt when text isn't a T.
 template <typename T>
 [[nodiscard]] std::optional<T> Read(const std::string& text)
 {
-    T value{};
-    if (glz::read<kLenient>(value, text))
-    {
-        return std::nullopt;
-    }
-    return value;
+    return Json::ReadLenient<T>(text);
 }
 
 template <typename T>

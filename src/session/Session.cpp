@@ -2,7 +2,7 @@
 
 #include <future>
 
-#include "SessionCore.hpp"
+#include "session/SessionCore.hpp"
 
 namespace mango
 {
@@ -32,7 +32,20 @@ void Session::Shutdown() { m_core->Shutdown(); }
 
 void Session::SetChangedHandler(SessionChangedHandler handler) { m_core->SetChangedHandler(std::move(handler)); }
 
-std::string Session::GetPartJson(SessionPart part) const { return m_core->GetPartJson(part); }
+template <typename T>
+T Session::Get() const
+{
+    return m_core->Get<T>();
+}
+
+template ServerStatus Session::Get<ServerStatus>() const;
+template LibraryState Session::Get<LibraryState>() const;
+template TranscodeStatus Session::Get<TranscodeStatus>() const;
+template DevicesState Session::Get<DevicesState>() const;
+template NowPlayingState Session::Get<NowPlayingState>() const;
+template AutoplayState Session::Get<AutoplayState>() const;
+template SettingsState Session::Get<SettingsState>() const;
+template NoticeState Session::Get<NoticeState>() const;
 
 void Session::ImportAppPreferences(const std::string& lastUsedDeviceId, const std::string& librarySortOrder)
 {
@@ -174,6 +187,11 @@ void Session::SetListenOnlyWhileStreaming(bool enabled)
 void Session::SetOneStreamAtATime(bool enabled)
 {
     m_core->Post([core = m_core.get(), enabled] { core->SetOneStreamAtATime(enabled); });
+}
+
+void Session::SetSkipIntrosAndCredits(bool enabled)
+{
+    m_core->Post([core = m_core.get(), enabled] { core->SetSkipIntrosAndCredits(enabled); });
 }
 
 void Session::SetDlnaServerEnabled(bool enabled)

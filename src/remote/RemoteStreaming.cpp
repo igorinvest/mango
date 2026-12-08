@@ -1,8 +1,7 @@
 #include "RemoteStreaming.hpp"
 
-#include <glaze/glaze.hpp>
-
 #include "RemoteCore.hpp"
+#include "pipeline/library/LibraryEntry.hpp"
 
 namespace mango
 {
@@ -71,10 +70,7 @@ void RemoteStreaming::RemoveSource(const std::string& deviceId) { m_core->Remove
 
 void RemoteStreaming::PingSource(const std::string& deviceId) { m_core->PingSource(deviceId); }
 
-std::string RemoteStreaming::GetLibraryEntriesJson() const
-{
-    return glz::write_json(m_core->GetLibraryEntries()).value_or("[]");
-}
+std::vector<LibraryEntry> RemoteStreaming::GetLibraryEntries() const { return m_core->GetLibraryEntries(); }
 
 void RemoteStreaming::RefreshLibrary(const std::string& deviceId) { m_core->RefreshLibrary(deviceId); }
 

@@ -5,7 +5,6 @@
 #include <string>
 #include <vector>
 
-#include "../session/SessionThread.hpp"
 #include "RemoteModule.hpp"
 #include "forwarding/ForwardingAdapter.hpp"
 #include "link/PeerConnections.hpp"
@@ -15,6 +14,7 @@
 #include "push/PushSender.hpp"
 #include "streaming/RemoteHost.hpp"
 #include "streaming/RemoteSource.hpp"
+#include "threading/SessionThread.hpp"
 
 namespace mango::remote
 {
@@ -93,6 +93,9 @@ class RemoteHostModule final : public SignalingModule
 
     void OnMessage(const std::string& peerId, const std::string& text);
     [[nodiscard]] bool OnPushMessage(const std::string& peerId, const std::string& type, const std::string& text);
+    void OnReceiverTargets(const std::string& peerId, const ReceiverTargetsMessage& message);
+    void OnCastStatus(const std::string& peerId, CastStatusMessage status);
+    void OnCastRequestResult(const std::string& peerId, const std::string& text);
     void OnFrame(const std::string& peerId, const std::string& bytes);
     void OnLinkUp(const std::string& peerId, std::shared_ptr<LinkTransport> transport);
     void OnLinkDown(const std::string& peerId);

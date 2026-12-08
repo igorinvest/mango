@@ -5,7 +5,7 @@
 #include <optional>
 
 #include "Receiver.hpp"
-#include "dlna/DlnaControl.hpp"
+#include "dlna/control/DlnaControl.hpp"
 
 namespace mango
 {
@@ -19,12 +19,12 @@ class DlnaReceiver final : public Receiver
     [[nodiscard]] std::string_view Kind() const override;
     [[nodiscard]] ReceiverDiscovery Discover() override;
     [[nodiscard]] CastPlaybackStatus QueryStatus(const ReceiverDevice& device) override;
-    std::string Play(const ReceiverDevice& device) override;
-    std::string Pause(const ReceiverDevice& device) override;
-    std::string Stop(const ReceiverDevice& device) override;
-    std::string Seek(const ReceiverDevice& device, double positionSeconds) override;
-    std::string SetSubtitleTrack(const ReceiverDevice& device, const std::string& fastHash, int index) override;
-    std::string Load(const ReceiverDevice& device, const ReceiverLoadRequest& request) override;
+    CastCommandResult Play(const ReceiverDevice& device) override;
+    CastCommandResult Pause(const ReceiverDevice& device) override;
+    CastCommandResult Stop(const ReceiverDevice& device) override;
+    CastCommandResult Seek(const ReceiverDevice& device, double positionSeconds) override;
+    CastCommandResult SetSubtitleTrack(const ReceiverDevice& device, const std::string& fastHash, int index) override;
+    CastCommandResult Load(const ReceiverDevice& device, const ReceiverLoadRequest& request) override;
 
    private:
     // What was last loaded on a TV: its stream URL without ?start=, and
@@ -37,7 +37,7 @@ class DlnaReceiver final : public Receiver
 
     [[nodiscard]] std::optional<DlnaDevice> Find(const ReceiverDevice& device);
     [[nodiscard]] std::optional<Loaded> LoadedOn(const ReceiverDevice& device);
-    std::string LoadAt(const ReceiverDevice& device, DlnaMedia media, double startSeconds);
+    CastCommandResult LoadAt(const ReceiverDevice& device, DlnaMedia media, double startSeconds);
     [[nodiscard]] static CastPlaybackStatus ToStatus(const DlnaTransportStatus& transport, const std::optional<Loaded>& loaded);
 
     std::mutex m_mutex;

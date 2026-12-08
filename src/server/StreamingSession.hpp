@@ -7,10 +7,10 @@
 #include <string>
 #include <thread>
 
-#include "../Engine.hpp"
 #include "../pipeline/stream/target/StreamOwner.hpp"
 #include "ServerWrapper.hpp"
 #include "SessionPolicy.hpp"
+#include "server/ServerStatus.hpp"
 
 // By default the HTTP port is open only while something streams: a stream
 // start opens it on the current LAN address, and it closes when playback
@@ -59,12 +59,15 @@ public:
     mango::ServerStatus GetStatus() const;
 
     // See ServerWrapper::SetRemoteHandler. Before Enable.
-    void SetRemoteHandler(ServerWrapper::RemoteHandler handler);
+    void SetRemoteHandler(std::string routePattern, ServerWrapper::RemoteHandler handler);
 
     // See ServerWrapper::SetDlnaHandler. Before Enable.
     void SetDlnaHandler(ServerWrapper::RemoteHandler handler);
 
-private:
+    // See ServerWrapper::SetProgressiveHandler. Before Enable.
+    void SetProgressiveHandler(ServerWrapper::ProgressiveHandler handler);
+
+   private:
     // How often the watchdog checks SessionPolicy::ShouldClose.
     static constexpr auto CheckInterval = std::chrono::seconds(5);
 

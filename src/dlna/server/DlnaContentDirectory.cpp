@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 
+#include "../../common/Lookup.hpp"
 #include "DlnaServerDescription.hpp"
 
 namespace mango
@@ -22,6 +23,15 @@ DlnaControlReply FaultReply(int code, const std::string& description)
 {
     return {.status = 500, .body = DlnaSoap::Fault(code, description)};
 }
+
+// The query actions: each answers one argument, read from the tree.
+using QueryAnswer = DlnaSoap::Arguments (*)(const DlnaLibraryTree& tree);
+constexpr NameTable<QueryAnswer, 3> kQueries{{
+    {"GetSearchCapabilities", [](const DlnaLibraryTree&) -> DlnaSoap::Arguments { return {{"SearchCaps", ""}}; }},
+    {"GetSortCapabilities", [](const DlnaLibraryTree&) -> DlnaSoap::Arguments { return {{"SortCaps", ""}}; }},
+    {"GetSystemUpdateID",
+        [](const DlnaLibraryTree& tree) -> DlnaSoap::Arguments { return {{"Id", std::to_string(tree.UpdateId())}}; }},
+}};
 
 // A ui4 argument; empty counts as 0.
 std::optional<std::size_t> ParseCount(const std::string& text)
@@ -48,19 +58,8 @@ DlnaControlReply DlnaContentDirectory::Handle(
     {
         return Browse(request, tree, baseUrl);
     }
-    if (action == "GetSearchCapabilities")
-    {
-        return Reply(action, {{"SearchCaps", ""}});
-    }
-    if (action == "GetSortCapabilities")
-    {
-        return Reply(action, {{"SortCaps", ""}});
-    }
-    if (action == "GetSystemUpdateID")
-    {
-        return Reply(action, {{"Id", std::to_string(tree.UpdateId())}});
-    }
-    return FaultReply(401, "Invalid Action");
+    const auto query = Lookup(kQueries, action);
+    return query ? Reply(action, (*query)(tree)) : FaultReply(401, "Invalid Action");
 }
 
 DlnaControlReply DlnaContentDirectory::Browse(

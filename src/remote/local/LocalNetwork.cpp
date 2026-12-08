@@ -6,9 +6,9 @@
 #include "../../configuration/Settings.hpp"
 #include "../../log/Log.hpp"
 #include "../../platform/Platform.hpp"
-#include "../../server/NetworkUtils.hpp"
 #include "../signaling/SignalingMessages.hpp"
 #include "LocalMessages.hpp"
+#include "network/NetworkUtils.hpp"
 
 namespace mango::remote
 {
@@ -80,15 +80,35 @@ std::string LocalNetwork::ThisKind()
 
 void LocalNetwork::Start(const std::string& deviceName, const std::string& role, const std::string& kind)
 {
-    if (m_running)
+    if (m_wanted)
     {
         return;
     }
+    m_wanted = true;
     m_deviceName = deviceName;
     m_role = role;
     m_kind = kind;
 
+    StartListening();
+    WatchNetwork();
+}
+
+void LocalNetwork::Stop()
+{
+    m_wanted = false;
+    m_thread.Cancel(std::exchange(m_networkTimer, 0));
+    StopListening();
+}
+
+void LocalNetwork::StartListening()
+{
+    if (m_running)
+    {
+        return;
+    }
+
     const auto bindAddress = m_options.bindAddress.empty() ? NetworkUtils::GetLanIPAddress() : m_options.bindAddress;
+    m_listenAddress = bindAddress;
     const auto attempts = std::clamp(Settings::GetIntSetting(kLocalPortAttemptsKey).value_or(kDefaultLocalPortAttempts),
         1, kMaxLocalPortAttempts);
     // 0 when all are taken: the system picks.
@@ -114,7 +134,7 @@ void LocalNetwork::Start(const std::string& deviceName, const std::string& role,
     });
 }
 
-void LocalNetwork::Stop()
+void LocalNetwork::StopListening()
 {
     if (!m_running)
     {
@@ -145,6 +165,42 @@ void LocalNetwork::Stop()
     m_nearby.clear();
     m_callbacks.onNearbyChanged({});
     m_callbacks.onChanged();
+}
+
+void LocalNetwork::WatchNetwork()
+{
+    if (!m_options.bindAddress.empty())
+    {
+        return;
+    }
+    m_networkTimer = m_thread.PostAfter(kNetworkCheckInterval, [this, alive = std::weak_ptr(m_lifetime)] {
+        if (alive.expired())
+        {
+            return;
+        }
+        m_networkTimer = 0;
+        if (m_wanted)
+        {
+            CheckNetwork();
+            WatchNetwork();
+        }
+    });
+}
+
+// Another LAN address (another network, a cable plugged in) leaves local
+// signaling listening on the old one and the announcement naming it: start
+// over on the new one. Links on this network close with it.
+void LocalNetwork::CheckNetwork()
+{
+    const auto address = NetworkUtils::GetLanIPAddress();
+    if (address == m_listenAddress)
+    {
+        return;
+    }
+    Log::Info(LogCategory::Remote, "local: LAN address {} -> {}, starting over",
+        m_listenAddress.empty() ? "none" : m_listenAddress, address.empty() ? "none" : address);
+    StopListening();
+    StartListening();
 }
 
 void LocalNetwork::SetDeviceName(const std::string& name)

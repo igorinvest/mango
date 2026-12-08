@@ -15,13 +15,6 @@
 
 namespace fs = std::filesystem;
 
-// One item of Languages::GetLanguagesJson.
-struct TestLanguageItem
-{
-    std::string code;
-    std::string name;
-};
-
 namespace
 {
 
@@ -181,10 +174,9 @@ void LanguageTable()
     Check(!Languages::SameLanguage("und", "und") && !Languages::SameLanguage("", ""), "und and empty never match");
     Check(Languages::IsSupported("jpn") && Languages::GetName("ja") == "Japanese", "jpn is known, with its name");
 
-    std::vector<TestLanguageItem> items;
-    constexpr glz::opts lenient{.error_on_unknown_keys = false};
-    Check(!glz::read<lenient>(items, Languages::GetLanguagesJson()) && items.size() > 40, "GetLanguagesJson parses");
-    Check(std::ranges::is_sorted(items, {}, &TestLanguageItem::name), "sorted by name");
+    const auto items = Languages::GetLanguages();
+    Check(items.size() > 40, "every language is listed");
+    Check(std::ranges::is_sorted(items, {}, &LanguageListItem::name), "sorted by name");
     std::set<std::string> codes;
     for (const auto& item : items)
     {

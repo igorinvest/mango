@@ -36,6 +36,61 @@ include(${PROJECT_SOURCE_DIR}/cmake/AppVersion.cmake)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# compile_commands.json for clangd and IntelliSense (Makefile and Ninja generators).
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# Dependencies
+find_package(glaze CONFIG REQUIRED)
+find_package(blake3 CONFIG REQUIRED)
+find_package(MbedTLS CONFIG REQUIRED)
+find_package(httplib CONFIG REQUIRED)
+# DLNA (src/dlna/): UPnP device descriptions, SOAP and DIDL-Lite.
+find_package(pugixml CONFIG REQUIRED)
+# Remote streaming (src/remote/): WebRTC data channels and the signaling
+# WebSocket. OpenSSL is its TLS backend and also gives src/remote/identity/Crypto
+# Ed25519.
+find_package(LibDataChannel CONFIG REQUIRED)
+find_package(OpenSSL REQUIRED)
+find_package(Threads REQUIRED)
+# mango-fingerprint's audio fingerprints (see MangoFingerprint below).
+if(MANGO_CONVERSION)
+    find_package(Chromaprint CONFIG REQUIRED)
+endif()
+
+# mdns is header-only and has no CMake config package.
+find_path(MDNS_INCLUDE_DIRS "mdns.h" REQUIRED)
+
+# Compiler warnings, for every target built from our own sources.
+# Select by command-line style, not compiler ID: clang-cl reports ID "Clang"
+# but treats -Wall like MSVC's /Wall (= -Weverything).
+if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    # MSVC and clang-cl: /W4 maps to -Wall -Wextra on clang-cl
+    set(MANGO_WARNING_FLAGS /W4)
+else()
+    set(MANGO_WARNING_FLAGS -Wall -Wextra -Wpedantic)
+endif()
+
+function(mango_set_warnings target)
+    target_compile_options(${target} PRIVATE ${MANGO_WARNING_FLAGS})
+endfunction()
+
+# Linux: links the C++ runtime in (a few MB), so a build with GCC 14's
+# libstdc++ (for <print>) also runs on distributions with an older one
+# (Debian 12, Ubuntu 22.04). On by default on Linux. Off: the .deb requires
+# libstdc++ 14, which Ubuntu 24.04+ and Debian 13+ have.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(MANGO_STATIC_CXX_RUNTIME_DEFAULT ON)
+else()
+    set(MANGO_STATIC_CXX_RUNTIME_DEFAULT OFF)
+endif()
+option(MANGO_STATIC_CXX_RUNTIME "Linux: link the C++ runtime statically" ${MANGO_STATIC_CXX_RUNTIME_DEFAULT})
+
+# For each program the Linux packages ship.
+function(mango_apply_runtime_options target)
+    if(MANGO_STATIC_CXX_RUNTIME AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(${target} PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
+endfunction()
 
 # Sources
 file(GLOB_RECURSE CORE_SOURCES
@@ -70,6 +125,26 @@ endif()
 
 # Everything behind Engine (configuration/, file/, pipeline/, server/, …)
 add_library(MangoCore STATIC ${CORE_SOURCES})
+mango_set_warnings(MangoCore)
+
+target_include_directories(MangoCore PUBLIC
+    ${PROJECT_SOURCE_DIR}/src
+)
+
+target_include_directories(MangoCore SYSTEM PUBLIC
+    ${MDNS_INCLUDE_DIRS}
+)
+
+target_link_libraries(MangoCore PUBLIC
+    glaze::glaze
+    BLAKE3::blake3
+    MbedTLS::mbedtls
+    httplib::httplib
+    pugixml::pugixml
+    LibDataChannel::LibDataChannel
+    OpenSSL::Crypto
+    Threads::Threads
+)
 
 # Shown in each stream log's header (see src/log/Log.cpp).
 target_compile_definitions(MangoCore PRIVATE MANGO_ENGINE_VERSION="${PROJECT_VERSION}")
@@ -101,73 +176,28 @@ add_executable(Mango ${APP_SOURCES})
 
 target_link_libraries(Mango PRIVATE MangoCore)
 # Includes are relative to app/ (console/…, commands/…, control/…), like src/.
-target_include_directories(Mango PRIVATE ${PROJECT_SOURCE_DIR}/app)
 # AppVersion.hpp: the version sent to attached terminals, which warn when
 # theirs differs.
-target_include_directories(Mango PRIVATE ${MANGO_GENERATED_DIR})
-
-# Dependencies
-find_package(glaze CONFIG REQUIRED)
-find_package(blake3 CONFIG REQUIRED)
-find_package(MbedTLS CONFIG REQUIRED)
-find_package(httplib CONFIG REQUIRED)
-# DLNA (src/dlna/): UPnP device descriptions, SOAP and DIDL-Lite.
-find_package(pugixml CONFIG REQUIRED)
-# Remote streaming (src/remote/): WebRTC data channels and the signaling
-# WebSocket. OpenSSL is its TLS backend and also gives src/remote/identity/Crypto
-# Ed25519.
-find_package(LibDataChannel CONFIG REQUIRED)
-find_package(OpenSSL REQUIRED)
-find_package(PkgConfig REQUIRED)
-find_package(Threads REQUIRED)
-
-# mdns is header-only and has no CMake config package.
-find_path(MDNS_INCLUDE_DIRS "mdns.h" REQUIRED)
-
-target_include_directories(MangoCore PUBLIC
-    ${PROJECT_SOURCE_DIR}/src
+target_include_directories(Mango PRIVATE
+    ${PROJECT_SOURCE_DIR}/app
+    ${MANGO_GENERATED_DIR}
 )
+mango_set_warnings(Mango)
+mango_apply_runtime_options(Mango)
 
-target_include_directories(MangoCore SYSTEM PUBLIC
-    ${MDNS_INCLUDE_DIRS}
-)
-
-target_link_libraries(MangoCore PUBLIC
-    glaze::glaze
-    BLAKE3::blake3
-    MbedTLS::mbedtls
-    httplib::httplib
-    pugixml::pugixml
-    LibDataChannel::LibDataChannel
-    OpenSSL::Crypto
-    Threads::Threads
-)
-
-# Compiler warnings
-# Select by command-line style, not compiler ID: clang-cl reports ID "Clang"
-# but treats -Wall like MSVC's /Wall (= -Weverything).
-if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-    # MSVC and clang-cl: /W4 maps to -Wall -Wextra on clang-cl
-    set(MANGO_WARNING_FLAGS /W4)
-else()
-    set(MANGO_WARNING_FLAGS -Wall -Wextra -Wpedantic)
-endif()
-
-target_compile_options(MangoCore PRIVATE ${MANGO_WARNING_FLAGS})
-target_compile_options(Mango PRIVATE ${MANGO_WARNING_FLAGS})
-
-# Linux: links the C++ runtime in (a few MB), so a build with GCC 14's
-# libstdc++ (for <print>) also runs on distributions with an older one
-# (Debian 12, Ubuntu 22.04). On by default on Linux. Off: the .deb requires
-# libstdc++ 14, which Ubuntu 24.04+ and Debian 13+ have.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(MANGO_STATIC_CXX_RUNTIME_DEFAULT ON)
-else()
-    set(MANGO_STATIC_CXX_RUNTIME_DEFAULT OFF)
-endif()
-option(MANGO_STATIC_CXX_RUNTIME "Linux: link the C++ runtime statically" ${MANGO_STATIC_CXX_RUNTIME_DEFAULT})
-if(MANGO_STATIC_CXX_RUNTIME AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_options(Mango PRIVATE -static-libstdc++ -static-libgcc)
+# mango-fingerprint: the Chromaprint fingerprint of the PCM ffmpeg decodes,
+# for finding intros and end credits (see src/pipeline/skip/). Its
+# own program, like ffmpeg, so Chromaprint (LGPL) isn't linked into the
+# engine or the apps. Built next to Mango, where ResolveBundledTool finds it.
+if(MANGO_CONVERSION)
+    add_executable(MangoFingerprint tools/fingerprint/FingerprintMain.cpp)
+    set_target_properties(MangoFingerprint PROPERTIES
+        OUTPUT_NAME mango-fingerprint
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(MangoFingerprint PRIVATE Chromaprint::chromaprint)
+    mango_set_warnings(MangoFingerprint)
+    mango_apply_runtime_options(MangoFingerprint)
+    add_dependencies(Mango MangoFingerprint)
 endif()
 
 #
@@ -202,8 +232,8 @@ if(MANGO_BUILD_LINUX_APP)
 endif()
 
 #
-# Tests (off by default): cmake -DMANGO_BUILD_TESTS=ON, then ctest. Built
-# next to Mango so the bundled ffmpeg is found the same way.
+# Tests (off by default): cmake -DMANGO_BUILD_TESTS=ON, then ctest (see
+# tests/CMakeLists.txt).
 #
 option(MANGO_BUILD_TESTS "Build the engine tests" OFF)
 
@@ -213,25 +243,7 @@ endif()
 
 if(MANGO_BUILD_TESTS)
     enable_testing()
-
-    add_executable(MangoTests tests/MangoTests.cpp tests/SessionTests.cpp tests/RemoteTests.cpp
-        tests/ForwardingTests.cpp tests/TrackSelectionTests.cpp tests/FFmpegInstallTests.cpp
-        tests/EncoderOptionTests.cpp tests/LanRemoteTests.cpp tests/DlnaTests.cpp
-        tests/StreamManagerTests.cpp)
-    target_include_directories(MangoTests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
-    target_link_libraries(MangoTests PRIVATE MangoCore)
-
-    # Linux: the control socket and the instance lock, without an engine.
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        target_sources(MangoTests PRIVATE tests/ControlTests_Linux.cpp
-            app/control/ControlClient_Linux.cpp app/control/ControlServer_Linux.cpp app/control/ControlSocket_Linux.cpp
-            app/InstanceLock_Linux.cpp app/console/ConsoleText.cpp app/console/Output.cpp)
-        target_include_directories(MangoTests PRIVATE ${PROJECT_SOURCE_DIR}/app)
-        target_include_directories(MangoTests PRIVATE ${MANGO_GENERATED_DIR})
-    endif()
-    add_dependencies(MangoTests Mango)
-
-    add_test(NAME MangoTests COMMAND MangoTests)
+    add_subdirectory(tests)
 endif()
 
 #
@@ -255,110 +267,14 @@ if(WIN32 AND EXISTS "${PROJECT_SOURCE_DIR}/Mango Streaming Server Win/MangoCoreI
 
     # Advapi32: the Credential Manager (CredReadW / CredWriteW).
     target_link_libraries(MangoCoreInterop PRIVATE MangoCore Advapi32)
+    mango_set_warnings(MangoCoreInterop)
 endif()
 
 
-#
-# Bundle FFmpeg tools
-#
-# Expected layout:
-#
-# Mango
-# ├── Mango
-# ├── ffmpeg
-# └── ffprobe
-#
-
-if(MANGO_BUNDLE_FFMPEG AND DEFINED VCPKG_TARGET_TRIPLET)
-
-    set(FFMPEG_EXE "ffmpeg${CMAKE_EXECUTABLE_SUFFIX}")
-    set(FFPROBE_EXE "ffprobe${CMAKE_EXECUTABLE_SUFFIX}")
-
-    set(VCPKG_TOOLS_FFMPEG_DIR
-        "${CMAKE_BINARY_DIR}/vcpkg_installed/${VCPKG_TARGET_TRIPLET}/tools/ffmpeg"
-    )
-
-
-    # Fallback when vcpkg directory is external
-    if(NOT EXISTS "${VCPKG_TOOLS_FFMPEG_DIR}/${FFMPEG_EXE}")
-        if(DEFINED _VCPKG_INSTALLED_DIR)
-
-            set(VCPKG_TOOLS_FFMPEG_DIR
-                "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/ffmpeg"
-            )
-
-        endif()
-    endif()
-
-
-    if(EXISTS "${VCPKG_TOOLS_FFMPEG_DIR}/${FFMPEG_EXE}")
-
-        add_custom_command(
-            TARGET Mango
-            POST_BUILD
-
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${VCPKG_TOOLS_FFMPEG_DIR}/${FFMPEG_EXE}"
-                "$<TARGET_FILE_DIR:Mango>/${FFMPEG_EXE}"
-
-            COMMENT "Copying bundled ffmpeg..."
-        )
-
-
-        if(EXISTS "${VCPKG_TOOLS_FFMPEG_DIR}/${FFPROBE_EXE}")
-
-            add_custom_command(
-                TARGET Mango
-                POST_BUILD
-
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${VCPKG_TOOLS_FFMPEG_DIR}/${FFPROBE_EXE}"
-                    "$<TARGET_FILE_DIR:Mango>/${FFPROBE_EXE}"
-
-                COMMENT "Copying bundled ffprobe..."
-            )
-
-        endif()
-
-        # ffmpeg's VAAPI encoder links libva, which only builds as a shared
-        # library. Copy it next to ffmpeg, whose $ORIGIN rpath finds it there.
-        set(MANGO_BUNDLED_FFMPEG_LIBS "")
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-            get_filename_component(VCPKG_FFMPEG_LIB_DIR
-                "${VCPKG_TOOLS_FFMPEG_DIR}/../../lib" ABSOLUTE)
-
-            foreach(lib libva.so.2 libva-drm.so.2)
-                if(EXISTS "${VCPKG_FFMPEG_LIB_DIR}/${lib}")
-                    add_custom_command(
-                        TARGET Mango
-                        POST_BUILD
-                        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                            "${VCPKG_FFMPEG_LIB_DIR}/${lib}"
-                            "$<TARGET_FILE_DIR:Mango>/${lib}"
-                        COMMENT "Copying bundled ${lib}..."
-                    )
-                    list(APPEND MANGO_BUNDLED_FFMPEG_LIBS "${lib}")
-                endif()
-            endforeach()
-        endif()
-
-
-    else()
-
-        # macOS and Windows have no other ffmpeg: the build would run but
-        # couldn't play anything. Linux can still use the system one.
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-            set(MANGO_FFMPEG_MISSING_LEVEL WARNING)
-        else()
-            set(MANGO_FFMPEG_MISSING_LEVEL FATAL_ERROR)
-        endif()
-        message(${MANGO_FFMPEG_MISSING_LEVEL}
-            "FFmpeg tools not found in ${VCPKG_TOOLS_FFMPEG_DIR}. "
-            "Enable ffmpeg tools feature in vcpkg."
-        )
-
-    endif()
-
+# ffmpeg and ffprobe next to Mango (cmake/BundleFFmpeg.cmake). Sets
+# MANGO_BUNDLED_FFMPEG_LIBS for the Linux packages below.
+if(MANGO_BUNDLE_FFMPEG)
+    include(${PROJECT_SOURCE_DIR}/cmake/BundleFFmpeg.cmake)
 endif()
 
 #

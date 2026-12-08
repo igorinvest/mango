@@ -8,7 +8,6 @@
 #include <string>
 #include <vector>
 
-#include "../../session/SessionThread.hpp"
 #include "../RemoteState.hpp"
 #include "../identity/DeviceIdentity.hpp"
 #include "LanPairing.hpp"
@@ -17,6 +16,7 @@
 #include "LocalSignalingClient.hpp"
 #include "LocalSignalingServer.hpp"
 #include "PairingThrottle.hpp"
+#include "threading/SessionThread.hpp"
 
 namespace mango::remote
 {
@@ -36,6 +36,10 @@ class LocalNetwork
    public:
     // How long a pairing may take, from the pick to both Pairs.
     static constexpr std::chrono::minutes kPairingTimeout{2};
+
+    // How often the LAN address is checked between Start and Stop: on
+    // another one, local signaling and the announcement start over there.
+    static constexpr std::chrono::seconds kNetworkCheckInterval{10};
 
     struct Options
     {
@@ -73,7 +77,8 @@ class LocalNetwork
     LocalNetwork(const LocalNetwork&) = delete;
     LocalNetwork& operator=(const LocalNetwork&) = delete;
 
-    // role and kind as in LocalAnnouncement.
+    // role and kind as in LocalAnnouncement. Without a network now, it
+    // starts once there is one.
     void Start(const std::string& deviceName, const std::string& role, const std::string& kind);
     void Stop();
     [[nodiscard]] bool IsRunning() const { return m_running; }
@@ -107,6 +112,15 @@ class LocalNetwork
     [[nodiscard]] static std::string ThisKind();
 
    private:
+    // Start and Stop, without the network watch.
+    void StartListening();
+    void StopListening();
+
+    // Every kNetworkCheckInterval while wanted, unless Options::bindAddress
+    // fixes the address.
+    void WatchNetwork();
+    void CheckNetwork();
+
     void OnBrowsed(const std::vector<NearbyMango>& devices);
     void Announce();
     [[nodiscard]] bool ShouldNameItself() const;
@@ -143,6 +157,11 @@ class LocalNetwork
     std::unique_ptr<LocalBrowser> m_browser;
     LocalSignalingServer m_server;
     bool m_running = false;
+    // Between Start and Stop, running or waiting for a network.
+    bool m_wanted = false;
+    // The address the last start tried; empty when there was none.
+    std::string m_listenAddress;
+    SessionThread::TimerId m_networkTimer = 0;
 
     std::string m_deviceName;
     std::string m_role;

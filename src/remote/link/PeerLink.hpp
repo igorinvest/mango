@@ -7,12 +7,12 @@
 #include <string>
 #include <vector>
 
-#include "../../session/SessionThread.hpp"
 #include "../identity/DeviceIdentity.hpp"
 #include "../pairing/PeerStore.hpp"
 #include "../signaling/SdpEnvelope.hpp"
 #include "ChannelTransport.hpp"
 #include "HelloMessage.hpp"
+#include "threading/SessionThread.hpp"
 
 namespace rtc
 {

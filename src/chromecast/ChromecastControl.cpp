@@ -74,13 +74,13 @@ namespace
 // app registered for this project).
 constexpr const char* kDefaultMediaReceiverAppId = "CC1AD845";
 
-ChromecastCommandResult SendCommand(const std::string& ipAddress, int port, int timeoutMs,
+CastCommandResult SendCommand(const std::string& ipAddress, int port, int timeoutMs,
     const std::function<std::string(int mediaSessionId)>& buildPayload)
 {
     CastChannel channel;
     if (!channel.Connect(ipAddress, port, timeoutMs))
     {
-        return ChromecastCommandResult::Unreachable;
+        return CastCommandResult::Unreachable;
     }
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
@@ -88,35 +88,35 @@ ChromecastCommandResult SendCommand(const std::string& ipAddress, int port, int 
     auto media = channel.ResolveActiveMedia(deadline);
     if (!media || !media->hasApp || !media->hasMedia)
     {
-        return ChromecastCommandResult::NoActiveMedia;
+        return CastCommandResult::NoActiveMedia;
     }
 
     const auto reply = channel.SendMediaCommand(media->transportId, buildPayload(media->mediaSessionId), deadline);
 
-    return reply ? ChromecastCommandResult::Success : ChromecastCommandResult::SentUnconfirmed;
+    return reply ? CastCommandResult::Success : CastCommandResult::SentUnconfirmed;
 }
 
 }  // namespace
 
-ChromecastCommandResult ChromecastControl::Play(const std::string& ipAddress, int port, int timeoutMs)
+CastCommandResult ChromecastControl::Play(const std::string& ipAddress, int port, int timeoutMs)
 {
     return SendCommand(ipAddress, port, timeoutMs, [](int mediaSessionId)
         { return std::format(R"({{"type":"PLAY","mediaSessionId":{},"requestId":1}})", mediaSessionId); });
 }
 
-ChromecastCommandResult ChromecastControl::Pause(const std::string& ipAddress, int port, int timeoutMs)
+CastCommandResult ChromecastControl::Pause(const std::string& ipAddress, int port, int timeoutMs)
 {
     return SendCommand(ipAddress, port, timeoutMs, [](int mediaSessionId)
         { return std::format(R"({{"type":"PAUSE","mediaSessionId":{},"requestId":1}})", mediaSessionId); });
 }
 
-ChromecastCommandResult ChromecastControl::Stop(const std::string& ipAddress, int port, int timeoutMs)
+CastCommandResult ChromecastControl::Stop(const std::string& ipAddress, int port, int timeoutMs)
 {
     return SendCommand(ipAddress, port, timeoutMs, [](int mediaSessionId)
         { return std::format(R"({{"type":"STOP","mediaSessionId":{},"requestId":1}})", mediaSessionId); });
 }
 
-ChromecastCommandResult ChromecastControl::Seek(
+CastCommandResult ChromecastControl::Seek(
     const std::string& ipAddress, int port, double positionSeconds, int timeoutMs)
 {
     return SendCommand(ipAddress, port, timeoutMs, [positionSeconds](int mediaSessionId)
@@ -126,7 +126,7 @@ ChromecastCommandResult ChromecastControl::Seek(
         });
 }
 
-ChromecastCommandResult ChromecastControl::Load(const std::string& ipAddress, int port,
+CastCommandResult ChromecastControl::Load(const std::string& ipAddress, int port,
     const std::string& contentUrl, const std::string& contentType, const std::string& title,
     const std::vector<CastSubtitleTrackRef>& subtitleTracks, int activeSubtitleTrackIndex,
     const std::string& imageUrl, double startTimeSeconds, int timeoutMs)
@@ -134,7 +134,7 @@ ChromecastCommandResult ChromecastControl::Load(const std::string& ipAddress, in
     CastChannel channel;
     if (!channel.Connect(ipAddress, port, timeoutMs))
     {
-        return ChromecastCommandResult::Unreachable;
+        return CastCommandResult::Unreachable;
     }
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
@@ -142,7 +142,7 @@ ChromecastCommandResult ChromecastControl::Load(const std::string& ipAddress, in
     const auto transportId = channel.LaunchApp(kDefaultMediaReceiverAppId, deadline);
     if (!transportId)
     {
-        return ChromecastCommandResult::Unreachable;
+        return CastCommandResult::Unreachable;
     }
 
     CastLoadRequestDto request;
@@ -171,15 +171,15 @@ ChromecastCommandResult ChromecastControl::Load(const std::string& ipAddress, in
     const auto payload = glz::write_json(request);
     if (!payload)
     {
-        return ChromecastCommandResult::Unreachable;
+        return CastCommandResult::Unreachable;
     }
 
     const auto reply = channel.SendMediaCommand(*transportId, *payload, deadline);
 
-    return reply ? ChromecastCommandResult::Success : ChromecastCommandResult::SentUnconfirmed;
+    return reply ? CastCommandResult::Success : CastCommandResult::SentUnconfirmed;
 }
 
-ChromecastCommandResult ChromecastControl::SetActiveSubtitleTrack(
+CastCommandResult ChromecastControl::SetActiveSubtitleTrack(
     const std::string& ipAddress, int port, int subtitleTrackIndex, int timeoutMs)
 {
     return SendCommand(ipAddress, port, timeoutMs, [subtitleTrackIndex](int mediaSessionId)

@@ -3,24 +3,15 @@
 #include <string>
 #include <vector>
 
+#include "CastPlaybackState.hpp"
 #include "ChromecastDiscovery.hpp"
 
 namespace mango
 {
 
-enum class ChromecastPlaybackState
-{
-    Unreachable,  // couldn't connect, or no reply within the timeout
-    Idle,         // connected; no non-idle app is running
-    Active,       // a non-idle app is running, but it didn't answer a media status query
-    Buffering,
-    Playing,
-    Paused,
-};
-
 struct ChromecastPlaybackStatus
 {
-    ChromecastPlaybackState state = ChromecastPlaybackState::Unreachable;
+    CastPlaybackState state = CastPlaybackState::Unreachable;
     std::string appDisplayName;  // e.g. "YouTube"; empty when idle/unreachable
 
     // Populated only when a media session is loaded (Playing/Paused/Buffering).
@@ -32,7 +23,7 @@ struct ChromecastPlaybackStatus
     // Set only for state Idle with a media session still loaded: why it
     // stopped — "FINISHED", "CANCELLED", "INTERRUPTED" or "ERROR". Short-
     // lived: the receiver soon drops the session.
-    std::string idleReason;
+    std::optional<IdleReason> idleReason;
 
     // True when contentUrl's host is one of this machine's addresses — i.e. the
     // TV is playing something served by this app, not an external source

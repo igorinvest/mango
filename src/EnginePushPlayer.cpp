@@ -2,6 +2,9 @@
 
 #include <glaze/glaze.hpp>
 
+#include "common/ErrorCode.hpp"
+#include "file/Json.hpp"
+#include "pipeline/stream/target/DeviceKind.hpp"
 #include "session/Session.hpp"
 
 namespace mango
@@ -20,23 +23,22 @@ void EnginePushPlayer::Detach()
 std::vector<RemoteReceiverTarget> EnginePushPlayer::Targets()
 {
     std::lock_guard lock(m_mutex);
-    DevicesState devices;
-    constexpr glz::opts lenient{.error_on_unknown_keys = false};
-    if (!m_session || glz::read<lenient>(devices, m_session->GetPartJson(SessionPart::Devices)))
+    if (!m_session)
     {
         return {};
     }
+    const auto devices = m_session->Get<DevicesState>();
 
     std::vector<RemoteReceiverTarget> targets;
     for (const auto& device : devices.devices)
     {
-        if (device.kind == "peer")
+        if (device.kind == DeviceKind::Peer)
         {
             continue;
         }
-        const bool local = device.kind == "local" || device.kind == "airplay";
+        const bool local = device.kind == DeviceKind::Local || device.kind == DeviceKind::Airplay;
         targets.push_back(
-            {.id = device.receiverId, .kind = local ? "local" : device.kind, .name = device.name, .tv = false});
+            {.id = device.receiverId, .kind = local ? DeviceKind::Local : device.kind, .name = device.name, .tv = false});
     }
     return targets;
 }
@@ -47,7 +49,7 @@ void EnginePushPlayer::Play(const std::string& peerId, const std::string& target
     std::lock_guard lock(m_mutex);
     if (!m_session)
     {
-        done("unavailable");
+        done(ErrorCode::Unavailable);
         return;
     }
     m_session->PlayForPeer(peerId, target, entryId, startSeconds, tracks, std::move(done));

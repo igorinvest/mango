@@ -3,21 +3,15 @@
 // (ContentView.swift, MainWindow.xaml.cs).
 
 #include <format>
-#include <glaze/glaze.hpp>
 
-#include "SessionCore.hpp"
+#include "common/ErrorCode.hpp"
 #include "log/Log.hpp"
+#include "media/MediaJob.hpp"
+#include "pipeline/stream/target/DeviceKind.hpp"
+#include "session/SessionCore.hpp"
 
 namespace mango
 {
-
-// Each item of LoadCastDevice's subtitleTracksJson. Not in the anonymous
-// namespace: glaze's reflection needs a type with linkage.
-struct SessionSubtitleTrackRef
-{
-    int index = 0;
-    std::string contentUrl;
-};
 
 namespace
 {
@@ -33,12 +27,12 @@ std::string AfterPrefix(const std::string& text, std::string_view prefix)
 // id (its IP without one), a DLNA TV by its UDN.
 StreamDevice StreamDeviceOf(const ReceiverDevice& device)
 {
-    if (device.kind == "chromecast")
+    if (device.kind == DeviceKind::Chromecast)
     {
         const auto castId = AfterPrefix(device.profileKey, "chromecast:");
         return {.kind = device.kind, .id = castId.empty() ? device.ipAddress : castId, .name = device.name};
     }
-    if (device.kind == "dlna")
+    if (device.kind == DeviceKind::Dlna)
     {
         return {.kind = device.kind, .id = AfterPrefix(device.receiverId, "dlna:"), .name = device.name};
     }
@@ -204,7 +198,7 @@ bool SessionCore::StartStream(
         .inPlaceDevice = inPlace ? device : std::nullopt,
         .handsOver = IsLocalPlayerSelected() || device.has_value(),
         .forLocalPlayer = IsLocalPlayerSelected(),
-        .device = IsLocalPlayerSelected() ? StreamDevice{.kind = "local", .id = "", .name = m_localPlayer->name}
+        .device = IsLocalPlayerSelected() ? StreamDevice{.kind = DeviceKind::Local, .id = "", .name = m_localPlayer->name}
                   : device                ? StreamDeviceOf(*device)
                                           : StreamDevice{},
     };
@@ -265,9 +259,9 @@ void SessionCore::OnStreamReady(const StreamRequest& request, const StreamInitia
 void SessionCore::OnStreamFailed(const StreamRequest& request, const std::string& error)
 {
     auto params = TitleParams(request.entry.fastHash);
-    params["error"] = error.empty() ? "unknown" : error;
+    params["error"] = error.empty() ? ErrorCode::Unknown : error;
     ShowNotice(NoticeCode::StreamStartFailed, std::move(params), request.entry.fastHash);
-    FinishPush(request.entry.fastHash, error.empty() ? "unknown" : error);
+    FinishPush(request.entry.fastHash, error.empty() ? ErrorCode::Unknown : error);
     PublishNowPlaying();
     HandleStreamStartFailure(request.entry.fastHash, error);
 }
@@ -279,6 +273,7 @@ void SessionCore::NotePlaying(const StreamRequest& request, const StreamInitiati
 {
     const auto& fastHash = request.entry.fastHash;
     m_playing = Playing{fastHash, result.audioTrackId, result.subtitleTrackId, target};
+    m_skips.Start(fastHash);
     m_autoplay.StreamStarted(fastHash);
     m_picks.Clear(fastHash);
     PublishLibrary();
@@ -287,7 +282,7 @@ void SessionCore::NotePlaying(const StreamRequest& request, const StreamInitiati
 
 void SessionCore::HandOverLocal(const StreamRequest& request, const StreamInitiation& result)
 {
-    const auto kind = m_localPlayer ? m_localPlayer->kind : std::string("airplay");
+    const auto kind = m_localPlayer ? m_localPlayer->kind : std::string(DeviceKind::Airplay);
     NotePlaying(request, result, kind);
     // A push opens the player full screen: the computer may be by a TV.
     const bool pushed = m_push && m_push->entryId == request.entry.fastHash;
@@ -317,7 +312,7 @@ void SessionCore::LoadOnTv(const ReceiverDevice& device, const StreamRequest& re
         .playlist = request.playlist,
         .title = request.entry.title,
         .fastHash = request.entry.fastHash,
-        .subtitleTracksJson = SubtitleTracksJson(request.entry, result),
+        .subtitleTracks = SubtitleTracks(request.entry, result),
         .activeSubtitleTrackIndex = result.subtitleTrackId,
         .startTimeSeconds = request.startSeconds,
     };
@@ -338,14 +333,14 @@ void SessionCore::LoadOnTv(const ReceiverDevice& device, const StreamRequest& re
         });
 }
 
-void SessionCore::OnLoaded(const std::string& result)
+void SessionCore::OnLoaded(CastCommandResult result)
 {
     m_loading = false;
-    if (result == "Unreachable")
+    if (result == CastCommandResult::Unreachable)
     {
         ShowNotice(NoticeCode::DeviceUnreachable, {{"device", SelectedDeviceName()}}, m_playing.fastHash);
     }
-    if (m_directLoad && result != "Unreachable")
+    if (m_directLoad && result != CastCommandResult::Unreachable)
     {
         m_directWatch.Arm(m_directLoad->request.entry.fastHash, m_directLoad->request.startSeconds,
             DirectFallbackWatch::Clock::now());
@@ -416,14 +411,15 @@ void SessionCore::OnRelayUrl(
 // Every subtitle track the file has, so a later switch can happen in place —
 // the engine declares only the ones it can serve (see
 // Engine::LoadCastDevice).
-std::string SessionCore::SubtitleTracksJson(const LibraryEntry& entry, const StreamInitiation& result)
+std::vector<CastSubtitleTrackRef> SessionCore::SubtitleTracks(
+    const LibraryEntry& entry, const StreamInitiation& result)
 {
-    std::vector<SessionSubtitleTrackRef> tracks;
+    std::vector<CastSubtitleTrackRef> tracks;
     for (const auto& track : entry.subtitleTracks)
     {
         tracks.push_back({track.index, std::format("{}/stream/{}/{}.vtt", result.serverUrl, result.streamId, track.index)});
     }
-    return glz::write_json(tracks).value_or("[]");
+    return tracks;
 }
 
 // ---- Device commands -------------------------------------------------------
@@ -438,7 +434,7 @@ void SessionCore::PlayPause()
         return;
     }
 
-    const bool shouldPause = status->state == "Playing";
+    const bool shouldPause = status->state == CastPlaybackState::Playing;
     Log::Info(LogCategory::UI, "{} on {} (TV state {})", shouldPause ? "Pause" : "Play", device->name, status->state);
     RunCommand(*device,
         [this, shouldPause](const ReceiverDevice& target)
@@ -510,7 +506,7 @@ void SessionCore::RunSeek(const ReceiverDevice& device, double positionSeconds)
             // ever reports a position near it, and the end would then be
             // judged from the spot before the seek. A receiver still playing
             // overwrites this with where it really landed.
-            if (result == "Success" && !playing.fastHash.empty())
+            if (result == CastCommandResult::Success && !playing.fastHash.empty())
             {
                 m_backend->ReportPlaybackProgress(
                     playing.fastHash, positionSeconds, playing.audioTrackId, playing.subtitleTrackId);
@@ -519,7 +515,45 @@ void SessionCore::RunSeek(const ReceiverDevice& device, double positionSeconds)
         });
 }
 
-void SessionCore::RunCommand(const ReceiverDevice& device, std::function<std::string(const ReceiverDevice&)> send)
+void SessionCore::CheckSkip(double positionSeconds)
+{
+    if (!m_settings.skipIntrosAndCredits || m_commandInFlight || m_starter.IsStarting() || m_loading)
+    {
+        return;
+    }
+    const auto* entry = FindEntry(m_playing.fastHash);
+    const auto converted = entry ? PlayingConversion(*entry) : std::nullopt;
+    const auto target = converted ? m_skips.Target(*entry, positionSeconds, *converted) : std::nullopt;
+    if (!target)
+    {
+        return;
+    }
+
+    Log::Info(LogCategory::Skip, "{}: skipping {:.1f} → {:.1f} on {}", entry->title, positionSeconds, *target,
+        m_playing.target);
+    if (IsLocalTarget(m_playing.target))
+    {
+        SendLocalCommand("seek", *target);
+    }
+    else if (const auto device = SelectedDevice())
+    {
+        RunSeek(*device, *target);
+    }
+}
+
+// How far the playing video's own conversion has got; std::nullopt when
+// what converts is something else, or nothing.
+std::optional<SkipPlayback::Converted> SessionCore::PlayingConversion(const LibraryEntry& entry) const
+{
+    if (m_transcode.fastHash != entry.fastHash || m_transcode.percent < 0.0)
+    {
+        return std::nullopt;
+    }
+    return SkipPlayback::Converted{
+        .seconds = m_transcode.percent / 100.0 * entry.durationSeconds, .completed = m_transcode.percent >= 100.0};
+}
+
+void SessionCore::RunCommand(const ReceiverDevice& device, std::function<CastCommandResult(const ReceiverDevice&)> send)
 {
     m_commandInFlight = true;
     PublishNowPlaying();
@@ -532,10 +566,10 @@ void SessionCore::RunCommand(const ReceiverDevice& device, std::function<std::st
         });
 }
 
-void SessionCore::OnCommandDone(const ReceiverDevice& device, const std::string& result)
+void SessionCore::OnCommandDone(const ReceiverDevice& device, CastCommandResult result)
 {
     m_commandInFlight = false;
-    if (result == "Unreachable")
+    if (result == CastCommandResult::Unreachable)
     {
         ShowNotice(NoticeCode::DeviceUnreachable, {{"device", SelectedDeviceName()}}, m_playing.fastHash);
     }
@@ -590,6 +624,12 @@ void SessionCore::OnPolledStatus(const PolledStatus& polled)
 {
     CheckDirectPlayback(polled);
     RestoreFromTv(polled.status);
+    const auto& status = polled.status;
+    if (status.isFromThisServer && status.state == CastPlaybackState::Playing && IsPolledTarget(m_playing.target) &&
+        status.fastHash == m_playing.fastHash)
+    {
+        CheckSkip(status.currentTimeSeconds);
+    }
     if (!polled.context.judgedFastHash.empty())
     {
         OnEndVerdict(polled.endKind, polled.context.judgedFastHash, polled.context.token);
@@ -623,6 +663,7 @@ void SessionCore::RestoreFromTv(const CastPlaybackStatus& status)
 
     const TrackChoice tracks{entry->fastHash, entry->defaultAudioTrackId, entry->defaultSubtitleTrackId};
     m_playing = Playing{entry->fastHash, tracks.audioTrackId, tracks.subtitleTrackId, device->kind};
+    m_skips.Start(entry->fastHash);
 
     const auto section = std::ranges::find_if(m_library.sections, [&](const LibrarySection& candidate)
         { return candidate.kind == "folder" && std::ranges::contains(candidate.fastHashes, entry->fastHash); });
@@ -634,10 +675,10 @@ void SessionCore::RestoreFromTv(const CastPlaybackStatus& status)
 
 // The first Finished or Stopped after the video was seen playing ends it;
 // only Finished leads to the next video.
-void SessionCore::ShowEndNotice(const std::string& endKind, const std::string& fastHash)
+void SessionCore::ShowEndNotice(PlaybackEndKind endKind, const std::string& fastHash)
 {
     auto params = TitleParams(fastHash);
-    if (endKind == "Finished")
+    if (endKind == PlaybackEndKind::Finished)
     {
         ShowNotice(NoticeCode::PlaybackFinished, std::move(params), fastHash);
         return;
@@ -649,14 +690,14 @@ void SessionCore::ShowEndNotice(const std::string& endKind, const std::string& f
     ShowNotice(NoticeCode::PlaybackStopped, std::move(params), fastHash);
 }
 
-void SessionCore::OnEndVerdict(const std::string& endKind, const std::string& fastHash, int token)
+void SessionCore::OnEndVerdict(PlaybackEndKind endKind, const std::string& fastHash, int token)
 {
-    if (endKind == "Playing")
+    if (endKind == PlaybackEndKind::Playing)
     {
         m_autoplay.NotePlaying(fastHash, token);
         return;
     }
-    if (endKind != "Finished" && endKind != "Stopped")
+    if (!PlaybackEndKinds::IsEnd(endKind))
     {
         return;
     }
@@ -671,7 +712,7 @@ void SessionCore::OnEndVerdict(const std::string& endKind, const std::string& fa
     Log::Info(LogCategory::Playlist, "{} {}: end handled", endKind, fastHash);
     ShowEndNotice(endKind, fastHash);
 
-    if (endKind == "Finished")
+    if (endKind == PlaybackEndKind::Finished)
     {
         ScheduleNext(fastHash);
     }
@@ -697,6 +738,7 @@ void SessionCore::ReportLocalPlayback(double positionSeconds, bool ended)
                 m_backend->ReportPlaybackProgress(
                     playing.fastHash, positionSeconds, playing.audioTrackId, playing.subtitleTrackId);
             });
+        CheckSkip(positionSeconds);
         PublishNowPlaying();
         return;
     }
@@ -834,7 +876,7 @@ void SessionCore::Autoplay(const std::string& fastHash)
 // chain.
 void SessionCore::HandleStreamStartFailure(const std::string& fastHash, const std::string& error)
 {
-    if (!m_autoplay.IsAutoStarted(fastHash) || error != "fileUnreadable" || !m_autoplay.NoteUnreadable())
+    if (!m_autoplay.IsAutoStarted(fastHash) || error != ConversionErrors::ToString(ConversionError::FileUnreadable) || !m_autoplay.NoteUnreadable())
     {
         return;
     }

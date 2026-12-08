@@ -21,13 +21,13 @@ bool SessionWatcher::WaitUntil(const std::function<bool()>& condition, std::chro
 
 std::uint64_t SessionWatcher::LastNoticeId() const
 {
-    const auto notices = Read<mango::NoticeState>(mango::SessionPart::Notice).notices;
+    const auto notices = Read<mango::NoticeState>().notices;
     return notices.empty() ? 0 : notices.back().noticeId;
 }
 
 std::optional<mango::SessionNotice> SessionWatcher::FindNotice(std::uint64_t afterId, std::string_view code) const
 {
-    for (const auto& notice : Read<mango::NoticeState>(mango::SessionPart::Notice).notices)
+    for (const auto& notice : Read<mango::NoticeState>().notices)
     {
         if (notice.noticeId > afterId && notice.code == code)
         {
@@ -54,7 +54,7 @@ void SessionWatcher::OnChanged(mango::SessionParts parts)
 // Every notice once, in order, as one line.
 void SessionWatcher::PrintNewNotices()
 {
-    for (const auto& notice : Read<mango::NoticeState>(mango::SessionPart::Notice).notices)
+    for (const auto& notice : Read<mango::NoticeState>().notices)
     {
         if (notice.noticeId > m_printedNoticeId)
         {

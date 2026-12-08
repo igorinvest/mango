@@ -8,25 +8,26 @@
 #include <unordered_map>
 #include <vector>
 
-#include "CastWorker.hpp"
-#include "ChangeNotifier.hpp"
-#include "DirectFallbackWatch.hpp"
-#include "FolderAutoplay.hpp"
-#include "NoticeList.hpp"
-#include "LibrarySections.hpp"
-#include "PlaybackTracker.hpp"
-#include "Session.hpp"
-#include "SessionThread.hpp"
-#include "SleepActivity.hpp"
-#include "StreamStarter.hpp"
-#include "PendingTrackPicks.hpp"
+#include "pipeline/library/LibrarySections.hpp"
+#include "session/ChangeNotifier.hpp"
+#include "session/Session.hpp"
+#include "session/library/FolderAutoplay.hpp"
+#include "session/notices/NoticeList.hpp"
+#include "session/playback/DirectFallbackWatch.hpp"
+#include "session/playback/PendingTrackPicks.hpp"
+#include "session/playback/PlaybackTracker.hpp"
+#include "session/playback/SkipPlayback.hpp"
+#include "session/playback/SleepActivity.hpp"
+#include "session/playback/StreamStarter.hpp"
+#include "threading/CastWorker.hpp"
+#include "threading/SessionThread.hpp"
 
 namespace mango
 {
 
 // Session's implementation. Every member function below Post runs on the
 // session thread (Session posts each command); only the constructor,
-// Shutdown, Post, SetChangedHandler and GetPartJson are called from
+// Shutdown, Post, SetChangedHandler and Get are called from
 // elsewhere. Split over SessionCore.cpp (setup, library, settings,
 // devices, publishing) and SessionPlayback.cpp (starting, commands,
 // autoplay).
@@ -42,7 +43,13 @@ class SessionCore
     void Shutdown();
     void Post(SessionThread::Task task);
     void SetChangedHandler(SessionChangedHandler handler);
-    [[nodiscard]] std::string GetPartJson(SessionPart part) const;
+
+    // One part's latest state: T is one of SessionPartTypes.
+    template <typename T>
+    [[nodiscard]] T Get() const
+    {
+        return m_snapshots.Get<T>();
+    }
 
     // Setup and housekeeping.
     void Start();
@@ -60,6 +67,7 @@ class SessionCore
     void SetAutoplayNextInFolder(bool enabled);
     void SetListenOnlyWhileStreaming(bool enabled);
     void SetOneStreamAtATime(bool enabled);
+    void SetSkipIntrosAndCredits(bool enabled);
     void SetDlnaServerEnabled(bool enabled);
     void SetDeviceKindEnabled(const std::string& kind, bool enabled);
     void SetLogDebug(bool enabled);
@@ -156,6 +164,7 @@ class SessionCore
     void ScheduleHousekeeping();
     void Housekeeping();
     void RefreshServer();
+    void OnTranscodeChanged();
     void RefreshTranscode();
     [[nodiscard]] TranscodeStatus SelectedTranscode();
     void RefreshSleep();
@@ -199,6 +208,16 @@ class SessionCore
     void PublishSettings();
     void PublishNotices();
 
+    // Stores state as its part's snapshot; marks the part changed if it is.
+    template <typename T>
+    void Publish(T state)
+    {
+        if (m_snapshots.Store(std::move(state)))
+        {
+            m_notifier.Mark(kSessionPartOf<T>);
+        }
+    }
+
     // Notices: added to the list (unless a repeat) and logged.
     void ShowNotice(std::string_view code, NoticeParams params, const std::string& fastHash = "");
     void OnFileReset(const std::string& file, const std::string& backup);
@@ -216,7 +235,7 @@ class SessionCore
     [[nodiscard]] bool IsBusyFor(const std::string& peerId) const;
     void FinishPush(const std::string& fastHash, const std::string& error);
     void UpdatePushSnapshot();
-    [[nodiscard]] std::string PushedState() const;
+    [[nodiscard]] remote::PushState PushedState() const;
     void SendLocalCommand(const std::string& action, double seconds);
 
     // Pushing to a paired Mango's devices (SessionPush.cpp).
@@ -248,24 +267,29 @@ class SessionCore
     void NotePlaying(const StreamRequest& request, const StreamInitiation& result, const std::string& target);
     void HandOverLocal(const StreamRequest& request, const StreamInitiation& result);
     void LoadOnTv(const ReceiverDevice& device, const StreamRequest& request, const StreamInitiation& result);
-    void OnLoaded(const std::string& result);
+    void OnLoaded(CastCommandResult result);
     void CheckDirectPlayback(const PolledStatus& polled);
     void FallBackToRelay();
     void OnRelayUrl(const DirectLoad& load, double resumeSeconds, const std::optional<std::string>& serverUrl);
-    [[nodiscard]] static std::string SubtitleTracksJson(const LibraryEntry& entry, const StreamInitiation& result);
+    [[nodiscard]] static std::vector<CastSubtitleTrackRef> SubtitleTracks(
+        const LibraryEntry& entry, const StreamInitiation& result);
 
     // Device commands (SessionPlayback.cpp).
-    void RunCommand(const ReceiverDevice& device, std::function<std::string(const ReceiverDevice&)> send);
+    void RunCommand(const ReceiverDevice& device, std::function<CastCommandResult(const ReceiverDevice&)> send);
     void RunSeek(const ReceiverDevice& device, double positionSeconds);
-    void OnCommandDone(const ReceiverDevice& device, const std::string& result);
+    // "Skip intros and end credits": jumps over the piece positionSeconds
+    // is in, once the conversion has reached where it lands.
+    void CheckSkip(double positionSeconds);
+    [[nodiscard]] std::optional<SkipPlayback::Converted> PlayingConversion(const LibraryEntry& entry) const;
+    void OnCommandDone(const ReceiverDevice& device, CastCommandResult result);
     [[nodiscard]] std::string CommandBlocker() const;
 
     // The TV's status and the end of playback (SessionPlayback.cpp).
     [[nodiscard]] PollContext MakePollContext() const;
     void OnPolledStatus(const PolledStatus& polled);
     void RestoreFromTv(const CastPlaybackStatus& status);
-    void OnEndVerdict(const std::string& endKind, const std::string& fastHash, int token);
-    void ShowEndNotice(const std::string& endKind, const std::string& fastHash);
+    void OnEndVerdict(PlaybackEndKind endKind, const std::string& fastHash, int token);
+    void ShowEndNotice(PlaybackEndKind endKind, const std::string& fastHash);
 
     // Autoplay (SessionPlayback.cpp).
     void RequestPlaylist(const std::string& fastHash, const std::string& sectionId, bool isAutoplay);
@@ -323,6 +347,7 @@ class SessionCore
 
     Playing m_playing;
     LocalPlayback m_local;
+    SkipPlayback m_skips;
 
     // Pushing from a paired Mango: what it pushed, and the snapshot
     // PeerPlayback reads from any thread.

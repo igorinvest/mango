@@ -5,16 +5,6 @@
 #include <initializer_list>
 #include <vector>
 
-#include <glaze/glaze.hpp>
-
-// One item of GetLanguagesJson. Not in the anonymous namespace: glaze's
-// reflection needs a type with linkage.
-struct LanguageListItem
-{
-    std::string code;
-    std::string name;
-};
-
 namespace
 {
 struct LanguageEntry
@@ -146,7 +136,7 @@ bool Languages::SameLanguage(const std::string& a, const std::string& b)
     return !IsUndetermined(a) && !IsUndetermined(b) && Canonical(a) == Canonical(b);
 }
 
-std::string Languages::GetLanguagesJson()
+std::vector<LanguageListItem> Languages::GetLanguages()
 {
     std::vector<LanguageListItem> items;
     for (const auto& language : kLanguages)
@@ -154,5 +144,5 @@ std::string Languages::GetLanguagesJson()
         items.push_back({language.code, language.name});
     }
     std::ranges::sort(items, {}, &LanguageListItem::name);
-    return glz::write_json(items).value_or("[]");
+    return items;
 }

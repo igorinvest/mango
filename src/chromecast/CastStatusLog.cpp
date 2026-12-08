@@ -13,7 +13,7 @@ namespace
 
 bool IsPlayingOrPaused(const CastPlaybackStatus& status)
 {
-    return status.state == "Playing" || status.state == "Paused";
+    return status.state == CastPlaybackState::Playing || status.state == CastPlaybackState::Paused;
 }
 
 // What the receiver's own duration says about the stream: live (-1), no
@@ -81,7 +81,7 @@ bool CastStatusLog::IsChange(const CastPlaybackStatus& previous, const CastPlayb
 std::string CastStatusLog::Describe(const CastPlaybackStatus& status)
 {
     return std::format("{}{} pos={:.1f} duration={:.1f} tv={:.1f} fromThisServer={} fastHash={} title=\"{}\"",
-        status.state, status.idleReason.empty() ? "" : "/" + status.idleReason, status.currentTimeSeconds,
+        status.state, status.idleReason ? std::format("/{}", *status.idleReason) : "", status.currentTimeSeconds,
         status.durationSeconds, status.tvDurationSeconds, status.isFromThisServer ? "yes" : "no",
         status.fastHash.empty() ? "-" : status.fastHash, status.mediaTitle);
 }
@@ -117,15 +117,16 @@ void CastStatusLog::LogRemoteStateChange(
         return;
     }
 
-    if (previous.state == "Playing" && current.state == "Paused")
+    if (previous.state == CastPlaybackState::Playing && current.state == CastPlaybackState::Paused)
     {
         Log::Info(LogCategory::Cast, "TV {}: paused at {:.1f} (not from the app)", device, current.currentTimeSeconds);
     }
-    else if (previous.state == "Paused" && current.state == "Playing")
+    else if (previous.state == CastPlaybackState::Paused && current.state == CastPlaybackState::Playing)
     {
         Log::Info(LogCategory::Cast, "TV {}: resumed at {:.1f} (not from the app)", device, current.currentTimeSeconds);
     }
-    else if (current.state == "Idle" && current.idleReason == "CANCELLED" && previous.idleReason != "CANCELLED")
+    else if (current.state == CastPlaybackState::Idle && current.idleReason == IdleReason::Cancelled &&
+             previous.idleReason != IdleReason::Cancelled)
     {
         Log::Info(LogCategory::Cast, "TV {}: stopped (not from the app)", device);
     }
@@ -143,7 +144,7 @@ void CastStatusLog::LogRemoteSeek(const std::string& device, const CastPlaybackS
     // While playing the position moves by up to the elapsed time; while
     // paused it stays put.
     const double expected =
-        previous.currentTimeSeconds + (previous.state == "Playing" ? elapsedSeconds : 0.0);
+        previous.currentTimeSeconds + (previous.state == CastPlaybackState::Playing ? elapsedSeconds : 0.0);
     if (std::abs(current.currentTimeSeconds - expected) <= seekMarginSeconds)
     {
         return;

@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "../../session/SessionThread.hpp"
+#include "threading/SessionThread.hpp"
 
 namespace rtc
 {

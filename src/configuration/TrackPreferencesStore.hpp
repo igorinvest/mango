@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-#include "../pipeline/playback/TrackPreferences.hpp"
+#include "configuration/TrackPreferences.hpp"
 
 // Reads and writes TrackPreferences in settings.json: "audioLanguages"
 // (array), "subtitleMode" (string) and "subtitleLanguages" (array). Codes

@@ -8,6 +8,7 @@
 #include <glaze/glaze.hpp>
 
 #include "../RemoteState.hpp"
+#include "PushState.hpp"
 
 // The messages of pushing playback to a paired Mango, on the data channel next to
 // the control messages. Only along the pairing: A (the library) sends
@@ -70,15 +71,13 @@ struct CastSetSubtitle
 };
 
 // B → A: how the pushed playback is doing, on every change and at least
-// every 5 seconds while it plays. state: "idle", "loading", "playing",
-// "paused", "buffering", "ended" or "error". "idle" once B's user took it
-// over: the push ends there.
+// every 5 seconds while it plays.
 struct CastStatusMessage
 {
     std::string type = "castStatus";
     std::string target;
     std::string fastHash;
-    std::string state = "idle";
+    PushState state = PushState::Idle;
     double positionSeconds = 0.0;
     double durationSeconds = 0.0;
     int audioTrackId = -1;
@@ -88,6 +87,14 @@ struct CastStatusMessage
 };
 
 }  // namespace mango::remote
+
+template <>
+struct glz::meta<mango::remote::PushState>
+{
+    using enum mango::remote::PushState;
+    static constexpr auto keys = mango::remote::PushStates::kNames;
+    static constexpr std::array value{Idle, Loading, Playing, Paused, Buffering, Ended, Error};
+};
 
 template <>
 struct glz::meta<mango::remote::ReceiverTargetsMessage>

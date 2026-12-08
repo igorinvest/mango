@@ -17,7 +17,10 @@ class FakeMediaBackend final : public MediaBackend
     class FakeConversion final : public Conversion
     {
        public:
-        explicit FakeConversion(ConversionExitCallback onExit) : m_onExit(std::move(onExit)) {}
+        FakeConversion(ConversionExitCallback onExit, ConversionProgressCallback onProgress)
+            : m_onExit(std::move(onExit)), m_onProgress(std::move(onProgress))
+        {
+        }
 
         void Stop() override { Finish(std::unexpected(ConversionError::Cancelled)); }
         void Wait() override {}
@@ -34,10 +37,21 @@ class FakeMediaBackend final : public MediaBackend
             }
         }
 
+        // The conversion reports having written seconds of the source.
+        void Report(double seconds)
+        {
+            progress = seconds;
+            if (m_onProgress)
+            {
+                m_onProgress(seconds);
+            }
+        }
+
         std::optional<double> progress;
 
        private:
         ConversionExitCallback m_onExit;
+        ConversionProgressCallback m_onProgress;
     };
 
     class FakeJob final : public MediaJob
@@ -88,7 +102,7 @@ class FakeMediaBackend final : public MediaBackend
             return std::unexpected(*startError);
         }
 
-        auto conversion = std::make_unique<FakeConversion>(std::move(onExit));
+        auto conversion = std::make_unique<FakeConversion>(std::move(onExit), request.onProgress);
         lastConversion = conversion.get();
         return conversion;
     }

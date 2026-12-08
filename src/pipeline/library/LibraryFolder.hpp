@@ -40,4 +40,6 @@ struct LibraryScanStatus
 
     // Folders still waiting for their turn after this one.
     int foldersQueued = 0;
+
+    bool operator==(const LibraryScanStatus&) const = default;
 };

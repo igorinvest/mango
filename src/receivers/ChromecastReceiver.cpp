@@ -1,9 +1,9 @@
 #include "ChromecastReceiver.hpp"
 
 #include <format>
-#include <glaze/glaze.hpp>
 
 #include "pipeline/stream/profiles/DeviceProfiles.hpp"
+#include "pipeline/stream/target/DeviceKind.hpp"
 
 namespace mango
 {
@@ -11,16 +11,7 @@ namespace mango
 namespace
 {
 
-constexpr std::string_view kKind = "chromecast";
-
-// Engine's JSON into T; fallback when it doesn't parse.
-template <typename T>
-T Parse(const std::string& json, T fallback)
-{
-    constexpr glz::opts lenient{.error_on_unknown_keys = false};
-    T value{};
-    return glz::read<lenient>(value, json) ? fallback : value;
-}
+constexpr std::string_view kKind = DeviceKind::Chromecast;
 
 std::string ContentType(PlaylistType playlist)
 {
@@ -35,7 +26,7 @@ std::string ContentType(PlaylistType playlist)
 
 }  // namespace
 
-ChromecastReceiver::ChromecastReceiver(Engine& engine) : m_engine(engine) {}
+ChromecastReceiver::ChromecastReceiver(CastCommands& cast) : m_cast(cast) {}
 
 std::string_view ChromecastReceiver::Kind() const { return kKind; }
 
@@ -55,9 +46,7 @@ ReceiverDevice ChromecastReceiver::ToDevice(const CastDevice& device)
 
 ReceiverDiscovery ChromecastReceiver::Discover()
 {
-    CastDiscoveryResult failed;
-    failed.succeeded = false;
-    const auto found = Parse<CastDiscoveryResult>(m_engine.DiscoverCastDevicesJson(), failed);
+    const auto found = m_cast.DiscoverCastDevices();
 
     ReceiverDiscovery discovery;
     discovery.succeeded = found.succeeded;
@@ -70,41 +59,39 @@ ReceiverDiscovery ChromecastReceiver::Discover()
 
 CastPlaybackStatus ChromecastReceiver::QueryStatus(const ReceiverDevice& device)
 {
-    CastPlaybackStatus unreachable;
-    unreachable.state = "Unreachable";
-    return Parse<CastPlaybackStatus>(m_engine.QueryCastPlaybackStatusJson(device.ipAddress, device.port), unreachable);
+    return m_cast.QueryCastPlaybackStatus(device.ipAddress, device.port);
 }
 
-std::string ChromecastReceiver::Play(const ReceiverDevice& device)
+CastCommandResult ChromecastReceiver::Play(const ReceiverDevice& device)
 {
-    return m_engine.PlayCastDevice(device.ipAddress, device.port);
+    return m_cast.PlayCastDevice(device.ipAddress, device.port);
 }
 
-std::string ChromecastReceiver::Pause(const ReceiverDevice& device)
+CastCommandResult ChromecastReceiver::Pause(const ReceiverDevice& device)
 {
-    return m_engine.PauseCastDevice(device.ipAddress, device.port);
+    return m_cast.PauseCastDevice(device.ipAddress, device.port);
 }
 
-std::string ChromecastReceiver::Stop(const ReceiverDevice& device)
+CastCommandResult ChromecastReceiver::Stop(const ReceiverDevice& device)
 {
-    return m_engine.StopCastDevice(device.ipAddress, device.port);
+    return m_cast.StopCastDevice(device.ipAddress, device.port);
 }
 
-std::string ChromecastReceiver::Seek(const ReceiverDevice& device, double positionSeconds)
+CastCommandResult ChromecastReceiver::Seek(const ReceiverDevice& device, double positionSeconds)
 {
-    return m_engine.SeekCastDevice(device.ipAddress, device.port, positionSeconds);
+    return m_cast.SeekCastDevice(device.ipAddress, device.port, positionSeconds);
 }
 
-std::string ChromecastReceiver::SetSubtitleTrack(const ReceiverDevice& device, const std::string& fastHash, int index)
+CastCommandResult ChromecastReceiver::SetSubtitleTrack(const ReceiverDevice& device, const std::string& fastHash, int index)
 {
-    return m_engine.SetCastSubtitleTrack(device.ipAddress, device.port, fastHash, index);
+    return m_cast.SetCastSubtitleTrack(device.ipAddress, device.port, fastHash, index);
 }
 
-std::string ChromecastReceiver::Load(const ReceiverDevice& device, const ReceiverLoadRequest& request)
+CastCommandResult ChromecastReceiver::Load(const ReceiverDevice& device, const ReceiverLoadRequest& request)
 {
-    return m_engine.LoadCastDevice(device.ipAddress, device.port, request.contentUrl, ContentType(request.playlist),
-        request.title, request.fastHash, request.subtitleTracksJson, request.activeSubtitleTrackIndex,
-        request.startTimeSeconds);
+    return m_cast.LoadCastDevice(device.ipAddress, device.port, request.contentUrl,
+        ContentType(request.playlist), request.title, request.fastHash, request.subtitleTracks,
+        request.activeSubtitleTrackIndex, request.startTimeSeconds);
 }
 
 }  // namespace mango

@@ -3,9 +3,12 @@
 #include <fstream>
 #include <iterator>
 
+#include "../../common/ErrorCode.hpp"
 #include "../../log/Log.hpp"
+#include "../../pipeline/stream/target/DeviceKind.hpp"
 #include "../../server/RequestGuard.hpp"
 #include "../identity/Crypto.hpp"
+#include "../signaling/MessageHandlers.hpp"
 #include "../signaling/SignalingMessages.hpp"
 #include "RemoteTarget.hpp"
 
@@ -20,8 +23,6 @@ constexpr std::string_view kCoverPrefix = "/library-cover/";
 
 // Covers are a few hundred KB; anything far bigger isn't one.
 constexpr std::uintmax_t kMaxCoverBytes = 16 * 1024 * 1024;
-
-constexpr std::chrono::seconds kStatusInterval{1};
 
 // 128 bits: can't be guessed by another device at the same address.
 constexpr std::size_t kDirectProbeBytes = 16;
@@ -51,7 +52,7 @@ InitiateResult Unavailable(std::uint32_t requestId)
 {
     InitiateResult result;
     result.requestId = requestId;
-    result.error = "unavailable";
+    result.error = ErrorCode::Unavailable;
     return result;
 }
 
@@ -62,13 +63,46 @@ RemoteSource::RemoteSource(SessionThread& thread, Callbacks callbacks)
 {
 }
 
-RemoteSource::~RemoteSource() { m_worker.Stop(); }
+RemoteSource::~RemoteSource()
+{
+    m_worker.Stop();
+    if (const auto host = Host())
+    {
+        host->SetTranscodeListener({});
+    }
+}
 
 void RemoteSource::SetHost(std::shared_ptr<RemoteHost> host)
 {
-    std::lock_guard lock(m_hostMutex);
-    m_host = std::move(host);
+    if (host)
+    {
+        ListenToTranscodes(*host);
+    }
+    std::shared_ptr<RemoteHost> previous;
+    {
+        std::lock_guard lock(m_hostMutex);
+        previous = std::exchange(m_host, std::move(host));
+    }
+    if (previous)
+    {
+        previous->SetTranscodeListener({});
+    }
 }
+
+void RemoteSource::ListenToTranscodes(RemoteHost& host)
+{
+    // Cleared in the destructor, which waits for a call in flight.
+    host.SetTranscodeListener([this, alive = std::weak_ptr(m_lifetime)](const std::string& peerId) {
+        m_thread.Post([this, alive, peerId] {
+            if (alive.lock())
+            {
+                SendTranscodeStatus(peerId);
+            }
+        });
+    });
+}
+
+void RemoteSource::OnLinkUp(const std::string& peerId) { SendTranscodeStatus(peerId); }
 
 std::shared_ptr<RemoteHost> RemoteSource::Host() const
 {
@@ -78,42 +112,40 @@ std::shared_ptr<RemoteHost> RemoteSource::Host() const
 
 bool RemoteSource::HandleMessage(const std::string& peerId, const std::string& type, const std::string& text)
 {
-    const auto host = Host();
-    if (type == "initiate")
+    using Self = RemoteSource;
+    static constexpr NameTable<MessageHandler<Self>, 4> kHandlers{{
+        {"initiate", &ReadThen<InitiateRequest, &Self::Initiate>},
+        {"playbackStart", &ReadThen<PlaybackStart, &Self::OnPlaybackStart>},
+        {"playbackEnded", &ReadThen<PlaybackEnded, &Self::OnPlaybackEnded>},
+        {"playbackProgress", &ReadThen<PlaybackProgress, &Self::OnPlaybackProgress>},
+    }};
+    return Dispatch(kHandlers, *this, type, peerId, text);
+}
+
+void RemoteSource::OnPlaybackStart(const std::string&, const PlaybackStart& start)
+{
+    if (const auto host = Host())
     {
-        if (const auto request = signaling::Read<InitiateRequest>(text))
-        {
-            Initiate(peerId, *request);
-        }
-        return true;
+        host->PlaybackStarted(start.fastHash, start.startSeconds);
     }
-    if (type == "playbackStart")
+}
+
+void RemoteSource::OnPlaybackEnded(const std::string& peerId, const PlaybackEnded& ended)
+{
+    if (const auto host = Host())
     {
-        if (const auto start = signaling::Read<PlaybackStart>(text); start && host)
-        {
-            host->PlaybackStarted(start->fastHash, start->startSeconds);
-        }
-        return true;
+        host->PlaybackEnded(peerId, ended.fastHash);
+        NoteEnded(peerId, ended.fastHash);
     }
-    if (type == "playbackEnded")
+}
+
+void RemoteSource::OnPlaybackProgress(const std::string& peerId, const PlaybackProgress& progress)
+{
+    if (const auto host = Host())
     {
-        if (const auto ended = signaling::Read<PlaybackEnded>(text); ended && host)
-        {
-            host->PlaybackEnded(peerId, ended->fastHash);
-            NoteEnded(peerId, ended->fastHash);
-        }
-        return true;
+        host->ReportPlaybackProgress(peerId,
+            progress.fastHash, progress.positionSeconds, progress.audioTrackId, progress.subtitleTrackId);
     }
-    if (type == "playbackProgress")
-    {
-        if (const auto progress = signaling::Read<PlaybackProgress>(text); progress && host)
-        {
-            host->ReportPlaybackProgress(peerId,
-                progress->fastHash, progress->positionSeconds, progress->audioTrackId, progress->subtitleTrackId);
-        }
-        return true;
-    }
-    return false;
 }
 
 ForwardingAdapter::Host RemoteSource::AdapterHost()
@@ -132,7 +164,7 @@ void RemoteSource::Initiate(const std::string& peerId, const InitiateRequest& re
         request.tvDeviceKey.empty() ? "-" : request.tvDeviceKey);
 
     const StreamDevice device{
-        .kind = "remote", .id = peerId, .name = m_callbacks.nameOf ? m_callbacks.nameOf(peerId) : std::string()};
+        .kind = DeviceKind::Remote, .id = peerId, .name = m_callbacks.nameOf ? m_callbacks.nameOf(peerId) : std::string()};
     m_worker.Run([this, peerId, request, device] {
         const auto host = Host();
         const auto previous = host ? host->CurrentStreamFastHash(peerId) : std::string();
@@ -155,7 +187,7 @@ InitiateResult RemoteSource::Start(RemoteHost& host, const InitiateRequest& requ
     if (!target)
     {
         Log::Warning(LogCategory::Remote, "initiate {} refused: target {}", request.fastHash, target.error());
-        result.error = "invalidTarget";
+        result.error = ErrorCode::InvalidTarget;
         return result;
     }
 
@@ -222,7 +254,7 @@ void RemoteSource::NoticeStarted(const std::string& peerId, const std::string& f
 void RemoteSource::TrackConversion(const std::string& peerId, const std::string& fastHash)
 {
     m_peerStreams[peerId] = PeerStream{.fastHash = fastHash};
-    SendTranscodeStatuses();
+    SendTranscodeStatus(peerId);
 }
 
 void RemoteSource::NoteEnded(const std::string& peerId, const std::string& fastHash)
@@ -233,22 +265,22 @@ void RemoteSource::NoteEnded(const std::string& peerId, const std::string& fastH
     }
 }
 
-void RemoteSource::SendTranscodeStatuses()
+void RemoteSource::SendTranscodeStatus(const std::string& peerId)
 {
-    const auto host = Host();
-    if (!host)
+    const auto found = m_peerStreams.find(peerId);
+    if (found == m_peerStreams.end())
     {
-        m_peerStreams.clear();
         return;
     }
-
-    std::erase_if(m_peerStreams, [&](const auto& item)
-        { return !SendTranscodeStatus(*host, item.first, item.second, host->CurrentTranscode(item.first)); });
-    ScheduleTranscodeStatuses();
+    const auto host = Host();
+    if (!host || !SendTranscodeStatus(*host, peerId, found->second, host->CurrentTranscode(peerId)))
+    {
+        m_peerStreams.erase(found);
+    }
 }
 
-// A link that's down drops the message; the next one after it's back
-// tells B again.
+// A link that's down drops the message; the next event, or the link coming
+// back up, tells B again.
 bool RemoteSource::SendTranscodeStatus(
     RemoteHost& host, const std::string& peerId, const PeerStream& stream, const TranscodeStatus& status)
 {
@@ -266,21 +298,6 @@ bool RemoteSource::SendTranscodeStatus(
                                  .fastHash = status.fastHash, .percent = status.percent, .error = status.error}));
     const bool finished = status.percent >= 100.0 || !status.error.empty();
     return !(stream.ended && finished);
-}
-
-void RemoteSource::ScheduleTranscodeStatuses()
-{
-    if (m_statusTimer != 0 || m_peerStreams.empty())
-    {
-        return;
-    }
-    m_statusTimer = m_thread.PostAfter(kStatusInterval, [this, alive = std::weak_ptr(m_lifetime)] {
-        if (alive.lock())
-        {
-            m_statusTimer = 0;
-            SendTranscodeStatuses();
-        }
-    });
 }
 
 // ---- Library ----------------------------------------------------------------

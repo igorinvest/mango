@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../MediaInfo.hpp"
+#include "../skip/Fingerprint.hpp"
 
 // One place a file was found by scanning an added LibraryFolder (see
 // Library::ScanFolder). fileSizeBytes/lastWriteUnixSeconds are what that
@@ -87,6 +88,13 @@ class FileRecord
 
     // Like nextExternalSubtitleIndex, for externalAudios.
     int nextExternalAudioIndex = 0;
+
+    // The intro and the end credits found by comparing this file with the
+    // other episodes of its folder (see SkipAnalyzer). std::nullopt: none
+    // found, or the file wasn't compared yet. Missing in older library.json
+    // files, which reads as none.
+    std::optional<SkipRange> intro;
+    std::optional<SkipRange> credits;
 
     FileRecord(std::string hash, std::filesystem::path path, MediaInfo info,
         std::optional<std::string> bookmark = std::nullopt);

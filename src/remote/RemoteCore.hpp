@@ -8,7 +8,6 @@
 #include <string>
 #include <vector>
 
-#include "../session/SessionThread.hpp"
 #include "RemoteClientModule.hpp"
 #include "RemoteHostModule.hpp"
 #include "RemoteState.hpp"
@@ -18,6 +17,7 @@
 #include "local/SignalPath.hpp"
 #include "signaling/SignalingClient.hpp"
 #include "signaling/SignalingRouter.hpp"
+#include "threading/SessionThread.hpp"
 
 namespace mango::remote
 {

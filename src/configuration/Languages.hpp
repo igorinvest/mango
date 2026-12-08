@@ -4,6 +4,14 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
+
+// One language a picker lists.
+struct LanguageListItem
+{
+    std::string code;  // ISO 639-2/T, "eng"
+    std::string name;  // English, "English"
+};
 
 // The languages the engine knows: one table of canonical ISO 639-2/T codes,
 // their other spellings and English names. Track languages, preferences
@@ -29,9 +37,8 @@ class Languages
     // do. Empty and "und" never match anything.
     [[nodiscard]] static bool SameLanguage(const std::string& a, const std::string& b);
 
-    // Every known language as [{"code": "eng", "name": "English"}, ...],
-    // sorted by name, for language pickers.
-    [[nodiscard]] static std::string GetLanguagesJson();
+    // Every known language, sorted by name, for language pickers.
+    [[nodiscard]] static std::vector<LanguageListItem> GetLanguages();
 
    private:
     // Every accepted spelling (lowercase) → canonical ISO 639-2/T code.

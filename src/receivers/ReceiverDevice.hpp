@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "chromecast/ChromecastControl.hpp"
 #include "pipeline/stream/profiles/PlaylistType.hpp"
 
 namespace mango
@@ -62,7 +63,7 @@ struct ReceiverLoadRequest
     std::string fastHash;
 
     // Every subtitle track the file has (see Engine::LoadCastDevice).
-    std::string subtitleTracksJson;
+    std::vector<CastSubtitleTrackRef> subtitleTracks;
     int activeSubtitleTrackIndex = -1;
     double startTimeSeconds = 0.0;
 };

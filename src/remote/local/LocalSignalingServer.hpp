@@ -8,7 +8,7 @@
 #include <memory>
 #include <string>
 
-#include "../../session/SessionThread.hpp"
+#include "threading/SessionThread.hpp"
 
 namespace rtc
 {

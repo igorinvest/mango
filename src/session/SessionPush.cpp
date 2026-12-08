@@ -5,11 +5,37 @@
 #include <algorithm>
 #include <format>
 
-#include "SessionCore.hpp"
+#include "common/ErrorCode.hpp"
 #include "log/Log.hpp"
+#include "session/SessionCore.hpp"
 
 namespace mango
 {
+
+namespace
+{
+
+// The TV's status as a pushed playback's state.
+remote::PushState PushStateOf(const CastPlaybackStatus& status)
+{
+    using remote::PushState;
+    switch (status.state)
+    {
+        case CastPlaybackState::Playing: return PushState::Playing;
+        case CastPlaybackState::Paused: return PushState::Paused;
+        case CastPlaybackState::Buffering: return PushState::Buffering;
+        case CastPlaybackState::Unreachable: return PushState::Error;
+        case CastPlaybackState::Idle:
+        case CastPlaybackState::Active: break;
+    }
+    if (status.idleReason == IdleReason::Finished)
+    {
+        return PushState::Ended;
+    }
+    return status.idleReason == IdleReason::Error ? PushState::Error : PushState::Idle;
+}
+
+}  // namespace
 
 // ---- On A: a paired Mango's devices -------------------------------------------
 
@@ -79,11 +105,11 @@ void SessionCore::OnPushed(const std::string& fastHash, const std::string& error
     {
         const auto name = SelectedDeviceName();
         Log::Warning(LogCategory::UI, "push of {} to {} failed: {}", fastHash, name, error);
-        if (error == "busy")
+        if (error == ErrorCode::Busy)
         {
             ShowNotice(NoticeCode::PushBusy, {{"device", name}}, fastHash);
         }
-        else if (error == "notAllowed")
+        else if (error == ErrorCode::NotAllowed)
         {
             ShowNotice(NoticeCode::PushNotAllowed, {{"device", name}}, fastHash);
         }
@@ -126,18 +152,18 @@ void SessionCore::PlayForPeer(const std::string& peerId, const std::string& rece
     const auto* entry = FindEntry(entryId);
     if (!std::ranges::contains(Receivers(), receiverId, &SessionDevice::receiverId))
     {
-        done("targetGone");
+        done(ErrorCode::TargetGone);
         return;
     }
     if (entry == nullptr)
     {
-        done("unavailable");
+        done(ErrorCode::Unavailable);
         return;
     }
     if (IsBusyFor(peerId))
     {
         Log::Info(LogCategory::UI, "push of {} to {} refused: something else plays", entryId, receiverId);
-        done("busy");
+        done(ErrorCode::Busy);
         return;
     }
 
@@ -151,7 +177,7 @@ void SessionCore::PlayForPeer(const std::string& peerId, const std::string& rece
     const auto played = *entry;
     if (!StartStream(played, tracks, StartIntent::FreshPlay, startSeconds))
     {
-        FinishPush(entryId, "busy");
+        FinishPush(entryId, ErrorCode::Busy);
         m_push.reset();
         return;
     }
@@ -189,7 +215,7 @@ void SessionCore::ControlForPeer(const std::string& peerId, const std::string& a
     }
 
     const auto& status = m_tracker.Status();
-    const bool playing = status && status->state == "Playing";
+    const bool playing = status && status->state == CastPlaybackState::Playing;
     if (action == "seek")
     {
         Seek(seconds);
@@ -229,33 +255,27 @@ void SessionCore::TakeOverFromPeer()
         return;
     }
     Log::Info(LogCategory::UI, "this side took over {}'s push", m_push->peerId.substr(0, 8));
-    FinishPush(m_push->entryId, "busy");
+    FinishPush(m_push->entryId, ErrorCode::Busy);
     m_push.reset();
     UpdatePushSnapshot();
 }
 
-std::string SessionCore::PushedState() const
+remote::PushState SessionCore::PushedState() const
 {
-    const auto name = PlaybackStateName();
-    if (name == "starting" || name == "loading")
+    using remote::PushState;
+    if (m_starter.IsStarting() || m_loading)
     {
-        return "loading";
+        return PushState::Loading;
     }
-    if (name == "playing" || name == "paused" || name == "buffering")
+    if (const auto& status = m_tracker.Status())
     {
-        return name;
+        return PushStateOf(*status);
     }
-    if (name == "local")
+    if (!m_local.url.empty())
     {
-        return m_local.ended ? "ended" : "playing";
+        return m_local.ended ? PushState::Ended : PushState::Playing;
     }
-    if (name == "idle")
-    {
-        const auto& status = m_tracker.Status();
-        const auto reason = status ? status->idleReason : std::string();
-        return reason == "FINISHED" ? "ended" : (reason == "ERROR" ? "error" : "idle");
-    }
-    return name == "unreachable" ? "error" : "idle";
+    return PushState::Idle;
 }
 
 // Called from PublishNowPlaying. A push whose file no longer plays here

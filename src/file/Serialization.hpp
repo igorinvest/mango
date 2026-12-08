@@ -102,7 +102,7 @@ struct glz::meta<FileRecord>
         &T::addedManually, "folderLocations", &T::folderLocations, "externalSubtitles",
         &T::externalSubtitles, "nextExternalSubtitleIndex", &T::nextExternalSubtitleIndex,
         "externalAudios", &T::externalAudios, "nextExternalAudioIndex",
-        &T::nextExternalAudioIndex);
+        &T::nextExternalAudioIndex, "intro", &T::intro, "credits", &T::credits);
 };
 
 template <>

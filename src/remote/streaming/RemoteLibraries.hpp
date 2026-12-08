@@ -10,10 +10,10 @@
 #include <string>
 #include <vector>
 
-#include "../../Engine.hpp"
-#include "../../session/CastWorker.hpp"
 #include "../forwarding/ForwardingClient.hpp"
 #include "ControlMessages.hpp"
+#include "pipeline/library/LibraryEntry.hpp"
+#include "threading/CastWorker.hpp"
 
 namespace mango::remote
 {

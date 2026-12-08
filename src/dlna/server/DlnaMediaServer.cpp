@@ -8,10 +8,10 @@
 #include "DlnaContentDirectory.hpp"
 #include "DlnaLibraryTree.hpp"
 #include "DlnaServerDescription.hpp"
+#include "dlna/server/ProgressiveStream.hpp"
 #include "log/Log.hpp"
 #include "pipeline/library/Library.hpp"
 #include "pipeline/stream/StreamManager.hpp"
-#include "server/ProgressiveStream.hpp"
 #include "server/RequestGuard.hpp"
 
 namespace mango

@@ -13,12 +13,10 @@
             "cacheVariables": {
                 "CMAKE_C_COMPILER": "/opt/local/bin/clang-mp-22",
                 "CMAKE_CXX_COMPILER": "/opt/local/bin/clang++-mp-22",
-                "CMAKE_CXX_STANDARD": "23",
-                "CMAKE_CXX_STANDARD_REQUIRED": "YES",
-                "CMAKE_CXX_EXTENSIONS": "OFF",
                 "CMAKE_OSX_DEPLOYMENT_TARGET": "15.7",
                 "CMAKE_OSX_ARCHITECTURES": "arm64",
-                "VCPKG_TARGET_TRIPLET": "arm64-osx"
+                "VCPKG_TARGET_TRIPLET": "arm64-osx",
+                "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/vcpkg-ports"
             },
             "environment": {
                 "PATH": "/opt/local/Library/Frameworks/Python.framework/Versions/3.14/bin:$penv{PATH}"
@@ -78,7 +76,8 @@
                 "rhs": "Windows"
             },
             "cacheVariables": {
-                "VCPKG_TARGET_TRIPLET": "x64-windows-static-md"
+                "VCPKG_TARGET_TRIPLET": "x64-windows-static-md",
+                "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/vcpkg-ports"
             },
             "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
         },
@@ -94,10 +93,8 @@
             "cacheVariables": {
                 "CMAKE_C_COMPILER": "clang-22",
                 "CMAKE_CXX_COMPILER": "clang++-22",
-                "CMAKE_CXX_STANDARD": "23",
-                "CMAKE_CXX_STANDARD_REQUIRED": "YES",
-                "CMAKE_CXX_EXTENSIONS": "OFF",
                 "VCPKG_TARGET_TRIPLET": "x64-linux",
+                "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/vcpkg-ports",
                 "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/vcpkg-triplets"
             },
             "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
@@ -214,6 +211,37 @@
         {
             "name": "linux-x64-desktop-release",
             "configurePreset": "linux-x64-desktop-release"
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "test-base",
+            "hidden": true,
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "noTestsAction": "error"
+            }
+        },
+        {
+            "name": "macos",
+            "displayName": "macOS arm64 Debug tests (configure with MANGO_BUILD_TESTS=ON)",
+            "inherits": "test-base",
+            "configurePreset": "macos-clang"
+        },
+        {
+            "name": "linux-x64-debug",
+            "displayName": "Linux x64 Debug tests (configure with MANGO_BUILD_TESTS=ON)",
+            "inherits": "test-base",
+            "configurePreset": "linux-x64"
+        },
+        {
+            "name": "windows-clangcl-x64-debug",
+            "displayName": "Windows x64 Debug tests (configure with MANGO_BUILD_TESTS=ON)",
+            "inherits": "test-base",
+            "configurePreset": "windows-clangcl",
+            "configuration": "Debug"
         }
     ]
 }

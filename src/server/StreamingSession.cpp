@@ -1,8 +1,8 @@
 #include "StreamingSession.hpp"
 
 #include "../log/Log.hpp"
-#include "NetworkUtils.hpp"
 #include "StreamActivity.hpp"
+#include "network/NetworkUtils.hpp"
 
 namespace
 {
@@ -194,12 +194,18 @@ void StreamingSession::CloseIfDue()
     m_open = false;
 }
 
-void StreamingSession::SetRemoteHandler(ServerWrapper::RemoteHandler handler)
+void StreamingSession::SetRemoteHandler(
+    std::string routePattern, ServerWrapper::RemoteHandler handler)
 {
-    m_server.SetRemoteHandler(std::move(handler));
+    m_server.SetRemoteHandler(std::move(routePattern), std::move(handler));
 }
 
 void StreamingSession::SetDlnaHandler(ServerWrapper::RemoteHandler handler)
 {
     m_server.SetDlnaHandler(std::move(handler));
+}
+
+void StreamingSession::SetProgressiveHandler(ServerWrapper::ProgressiveHandler handler)
+{
+    m_server.SetProgressiveHandler(std::move(handler));
 }

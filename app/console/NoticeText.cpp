@@ -3,7 +3,7 @@
 #include <format>
 #include <string_view>
 
-#include "session/Notices.hpp"
+#include "session/notices/Notices.hpp"
 
 namespace mango::cli
 {

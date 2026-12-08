@@ -6,8 +6,8 @@
 #include <memory>
 #include <string>
 
-#include "../../session/SessionThread.hpp"
 #include "../identity/DeviceIdentity.hpp"
+#include "threading/SessionThread.hpp"
 
 namespace rtc
 {

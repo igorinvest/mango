@@ -9,7 +9,6 @@
 #include <string>
 #include <vector>
 
-#include "../session/SessionThread.hpp"
 #include "RemoteModule.hpp"
 #include "forwarding/ForwardingClient.hpp"
 #include "link/PeerConnections.hpp"
@@ -18,6 +17,7 @@
 #include "push/PushReceiver.hpp"
 #include "streaming/RemoteLibraries.hpp"
 #include "streaming/RemotePlayback.hpp"
+#include "threading/SessionThread.hpp"
 
 namespace mango::remote
 {

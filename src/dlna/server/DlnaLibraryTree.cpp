@@ -1,6 +1,6 @@
 #include "DlnaLibraryTree.hpp"
 
-#include "session/LibrarySections.hpp"
+#include "pipeline/library/LibrarySections.hpp"
 
 namespace mango
 {

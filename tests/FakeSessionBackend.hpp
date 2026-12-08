@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "session/PlaybackTracker.hpp"
+#include "session/playback/PlaybackTracker.hpp"
 #include "session/SessionBackend.hpp"
 
 // A SessionBackend with no library, network or ffmpeg behind it: a test sets
@@ -25,12 +25,12 @@ class FakeSessionBackend final : public mango::SessionBackend
     bool mediaToolsMissing = false;
     std::vector<mango::ReceiverDevice> devices{
         {.receiverId = "10.0.0.5:8009", .kind = "chromecast", .name = "Living Room", .ipAddress = "10.0.0.5", .port = 8009}};
-    mango::CastPlaybackStatus tvStatus{.state = "Idle"};
+    mango::CastPlaybackStatus tvStatus{.state = mango::CastPlaybackState::Idle};
     std::map<std::string, std::string> initiateErrors;  // fastHash -> error
     bool startedNewTranscode = false;
     int streamStartDelayMs = 0;
     bool streamStartReady = false;
-    std::string subtitleSwitchResult = "Success";
+    mango::CastCommandResult subtitleSwitchResult = mango::CastCommandResult::Success;
     // InitiateStream answers path "direct" from this serverUrl; empty: no path.
     std::string directServerUrl;
     // The device of the last InitiateStream.
@@ -156,6 +156,10 @@ class FakeSessionBackend final : public mango::SessionBackend
         Locked([&] { settings.listenOnlyWhileStreaming = enabled; });
     }
     void SetOneStreamAtATime(bool enabled) override { Locked([&] { settings.oneStreamAtATime = enabled; }); }
+    void SetSkipIntrosAndCredits(bool enabled) override
+    {
+        Locked([&] { settings.skipIntrosAndCredits = enabled; });
+    }
     void SetDlnaServerEnabled(bool enabled) override { Locked([&] { settings.dlnaServerEnabled = enabled; }); }
     void SetDeviceKindEnabled(const std::string& kind, bool enabled) override
     {
@@ -185,6 +189,26 @@ class FakeSessionBackend final : public mango::SessionBackend
     {
         std::lock_guard lock(m_mutex);
         m_onRemoteNotice = std::move(listener);
+    }
+
+    void SetTranscodeListener(std::function<void()> listener) override
+    {
+        std::lock_guard lock(m_mutex);
+        m_onTranscode = std::move(listener);
+    }
+
+    // A conversion's progress changed: what the engine's progress events do.
+    void NotifyTranscodeChanged()
+    {
+        std::function<void()> listener;
+        {
+            std::lock_guard lock(m_mutex);
+            listener = m_onTranscode;
+        }
+        if (listener)
+        {
+            listener();
+        }
     }
 
     // Remote streaming posted a notice.
@@ -305,19 +329,22 @@ class FakeSessionBackend final : public mango::SessionBackend
         Record(std::format("report {} {:.0f}", fastHash, positionSeconds));
     }
     // Idle FINISHED is the end, any other idle is a stop.
-    std::string ClassifyCastEnd(const std::string&, const mango::CastPlaybackStatus& status) override
+    PlaybackEndKind ClassifyCastEnd(const std::string&, const mango::CastPlaybackStatus& status) override
     {
         if (mango::PlaybackTracker::IsControllable(status))
         {
-            return "Playing";
+            return PlaybackEndKind::Playing;
         }
-        if (status.state == "Idle" && !status.idleReason.empty())
+        if (status.state == mango::CastPlaybackState::Idle && status.idleReason)
         {
-            return status.idleReason == "FINISHED" ? "Finished" : "Stopped";
+            return status.idleReason == mango::IdleReason::Finished ? PlaybackEndKind::Finished : PlaybackEndKind::Stopped;
         }
-        return "Unknown";
+        return PlaybackEndKind::Unknown;
     }
-    std::string ClassifyLocalEnd(const std::string&, double, const std::string&) override { return "Finished"; }
+    PlaybackEndKind ClassifyLocalEnd(const std::string&, double, const std::string&) override
+    {
+        return PlaybackEndKind::Finished;
+    }
     void NotifyStoppedByUser(const std::string& fastHash) override { Record("stoppedByUser " + fastHash); }
 
     // Like the receiver registry: a Chromecast or DLNA TV only when its kind
@@ -339,21 +366,21 @@ class FakeSessionBackend final : public mango::SessionBackend
         std::lock_guard lock(m_mutex);
         return tvStatus;
     }
-    std::string Play(const mango::ReceiverDevice&) override { return Command("play"); }
-    std::string Pause(const mango::ReceiverDevice&) override { return Command("pause"); }
-    std::string Stop(const mango::ReceiverDevice&) override { return Command("stop"); }
-    std::string Seek(const mango::ReceiverDevice&, double positionSeconds) override
+    mango::CastCommandResult Play(const mango::ReceiverDevice&) override { return Command("play"); }
+    mango::CastCommandResult Pause(const mango::ReceiverDevice&) override { return Command("pause"); }
+    mango::CastCommandResult Stop(const mango::ReceiverDevice&) override { return Command("stop"); }
+    mango::CastCommandResult Seek(const mango::ReceiverDevice&, double positionSeconds) override
     {
         return Command(std::format("seek {:.0f}", positionSeconds));
     }
-    std::string Load(const mango::ReceiverDevice&, const mango::ReceiverLoadRequest& request) override
+    mango::CastCommandResult Load(const mango::ReceiverDevice&, const mango::ReceiverLoadRequest& request) override
     {
         Record(std::format("load {} start={:.0f} sub={}", request.fastHash, request.startTimeSeconds,
             request.activeSubtitleTrackIndex));
         Record("url " + request.contentUrl);
-        return "Success";
+        return mango::CastCommandResult::Success;
     }
-    std::string SetSubtitleTrack(const mango::ReceiverDevice&, const std::string& fastHash, int index) override
+    mango::CastCommandResult SetSubtitleTrack(const mango::ReceiverDevice&, const std::string& fastHash, int index) override
     {
         Record(std::format("subtitle {} {}", fastHash, index));
         std::lock_guard lock(m_mutex);
@@ -374,12 +401,12 @@ class FakeSessionBackend final : public mango::SessionBackend
         change();
     }
 
-    std::string Command(const std::string& name)
+    mango::CastCommandResult Command(const std::string& name)
     {
         std::unique_lock lock(m_mutex);
         m_released.wait(lock, [this] { return !m_holdCommands; });
         m_calls.push_back(name);
-        return "Success";
+        return mango::CastCommandResult::Success;
     }
 
     std::mutex m_mutex;
@@ -390,4 +417,5 @@ class FakeSessionBackend final : public mango::SessionBackend
     std::function<void()> m_onSettings;
     FileResetListener m_onFileReset;
     RemoteNoticeListener m_onRemoteNotice;
+    std::function<void()> m_onTranscode;
 };

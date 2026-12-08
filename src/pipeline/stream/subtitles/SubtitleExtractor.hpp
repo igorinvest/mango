@@ -66,7 +66,7 @@ class SubtitleExtractor
         const FileRecord& fileRecord, const std::filesystem::path& streamFolder, int subtitleTrackIndex);
 
     // Bitmap subtitles (PGS, DVD, DVB) can't be turned into WebVTT - so
-    // they're never offered as a choice (see Engine::GetLibraryEntriesJson,
+    // they're never offered as a choice (see Engine::GetLibraryEntries,
     // TrackSelector), and one such output would fail the whole multi-track
     // extraction pass.
     [[nodiscard]] static bool IsTextCodec(const std::string& codec);

@@ -17,7 +17,7 @@ void FFmpegArgumentFormatter::AppendVector(
 std::vector<std::string> FFmpegArgumentFormatter::Format(
     const ConversionRequest& request, const EncoderDriver& videoDriver)
 {
-    auto command = BuildLoggingOptions(request.outputFolder);
+    auto command = BuildLoggingOptions();
     AppendVector(command, BuildInputsAndMapping(request, videoDriver));
 
     const bool mapsAudio = request.tracks.audioTrack && !request.targets.audio.codec.empty();
@@ -37,18 +37,15 @@ std::vector<std::string> FFmpegArgumentFormatter::Format(
     return command;
 }
 
-std::vector<std::string> FFmpegArgumentFormatter::BuildLoggingOptions(
-    const std::filesystem::path& outputFolder)
+std::vector<std::string> FFmpegArgumentFormatter::BuildLoggingOptions()
 {
     // Timestamped and verbose, so every file ffmpeg writes shows up in
     // ffmpeg.log and lines up with the server's reads.log.
     //
-    // -nostats would otherwise duplicate the same frame/time/speed info
-    // -progress now writes in a structured, absolute path (not resolved
-    // against ffmpeg's cwd like the manifest/segment names below, so it
-    // works the same regardless of workingDirectory).
-    return {"-loglevel", "datetime+verbose", "-nostats", "-progress",
-        File::ToUtf8(outputFolder / kProgressFileName)};
+    // -nostats: -progress already reports the same frame/time/speed info,
+    // as structured blocks on stdout, which a conversion doesn't use for
+    // anything else. FfmpegConversion reads them from there as they come.
+    return {"-loglevel", "datetime+verbose", "-nostats", "-progress", "pipe:1"};
 }
 
 std::vector<std::string> FFmpegArgumentFormatter::BuildInputsAndMapping(
@@ -316,7 +313,7 @@ std::vector<std::string> FFmpegArgumentFormatter::BuildProgressiveOptions(
     const std::string gopStr = std::to_string(gop);
 
     // MPEG-TS segments, which join end to end into the one stream a DLNA
-    // TV plays (see server/ProgressiveStream.hpp). The playlist is only
+    // TV plays (see dlna/server/ProgressiveStream.hpp). The playlist is only
     // read by the server, to know which segments are complete and where
     // each starts.
     return {"-g", gopStr, "-keyint_min", gopStr, "-sc_threshold", "0", "-f", "hls",

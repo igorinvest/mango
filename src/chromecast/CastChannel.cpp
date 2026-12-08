@@ -11,6 +11,7 @@
 #include <glaze/glaze.hpp>
 #include <vector>
 
+#include "../file/Json.hpp"
 #include "../log/Log.hpp"
 
 namespace mango
@@ -76,20 +77,6 @@ constexpr const char* kReceiverId = "receiver-0";
 constexpr const char* kConnectionNamespace = "urn:x-cast:com.google.cast.tp.connection";
 constexpr const char* kReceiverNamespace = "urn:x-cast:com.google.cast.receiver";
 constexpr const char* kMediaNamespace = "urn:x-cast:com.google.cast.media";
-
-template <typename T>
-std::optional<T> ParseJsonLenient(const std::string& json)
-{
-    T value;
-    constexpr glz::opts lenientOpts{.error_on_unknown_keys = false};
-
-    if (glz::read<lenientOpts>(value, json))
-    {
-        return std::nullopt;
-    }
-
-    return value;
-}
 
 // --- CastMessage wire format -------------------------------------------
 //
@@ -489,7 +476,7 @@ std::optional<ActiveMediaSession> CastChannel::ResolveActiveMedia(std::chrono::s
         return std::nullopt;
     }
 
-    auto receiverStatus = ParseJsonLenient<ReceiverStatusMessageDto>(receiverReply->payloadUtf8);
+    auto receiverStatus = Json::ReadLenient<ReceiverStatusMessageDto>(receiverReply->payloadUtf8);
     if (!receiverStatus)
     {
         return std::nullopt;
@@ -526,7 +513,7 @@ std::optional<ActiveMediaSession> CastChannel::ResolveActiveMedia(std::chrono::s
         return session;  // Active, but no media status came back in time.
     }
 
-    auto mediaStatus = ParseJsonLenient<MediaStatusMessageDto>(mediaReply->payloadUtf8);
+    auto mediaStatus = Json::ReadLenient<MediaStatusMessageDto>(mediaReply->payloadUtf8);
     if (!mediaStatus || mediaStatus->status.empty())
     {
         return session;
@@ -536,7 +523,7 @@ std::optional<ActiveMediaSession> CastChannel::ResolveActiveMedia(std::chrono::s
     session.hasMedia = true;
     session.mediaSessionId = mediaEntry.mediaSessionId;
     session.playerState = mediaEntry.playerState;
-    session.idleReason = mediaEntry.idleReason;
+    session.idleReason = IdleReasons::Parse(mediaEntry.idleReason);
     session.mediaTitle = mediaEntry.media.metadata.title;
     session.contentUrl = mediaEntry.media.contentId;
     session.currentTime = mediaEntry.currentTime;
@@ -575,7 +562,7 @@ std::optional<std::string> CastChannel::LaunchApp(
             return std::nullopt;
         }
 
-        auto receiverStatus = ParseJsonLenient<ReceiverStatusMessageDto>(receiverReply->payloadUtf8);
+        auto receiverStatus = Json::ReadLenient<ReceiverStatusMessageDto>(receiverReply->payloadUtf8);
         if (!receiverStatus)
         {
             continue;

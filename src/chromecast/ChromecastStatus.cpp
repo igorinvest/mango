@@ -4,9 +4,10 @@
 #include <iomanip>
 #include <sstream>
 
-#include "../server/NetworkUtils.hpp"
-#include "CastChannel.hpp"
+#include "../common/Lookup.hpp"
 #include "../log/Log.hpp"
+#include "CastChannel.hpp"
+#include "network/NetworkUtils.hpp"
 
 namespace mango
 {
@@ -14,24 +15,15 @@ namespace mango
 namespace
 {
 
-ChromecastPlaybackState PlayerStateToEnum(const std::string& playerState)
+constexpr NameTable<CastPlaybackState, 3> kPlayerStates{{
+    {"PLAYING", CastPlaybackState::Playing},
+    {"PAUSED", CastPlaybackState::Paused},
+    {"BUFFERING", CastPlaybackState::Buffering},
+}};
+
+CastPlaybackState PlayerStateToEnum(const std::string& playerState)
 {
-    if (playerState == "PLAYING")
-    {
-        return ChromecastPlaybackState::Playing;
-    }
-
-    if (playerState == "PAUSED")
-    {
-        return ChromecastPlaybackState::Paused;
-    }
-
-    if (playerState == "BUFFERING")
-    {
-        return ChromecastPlaybackState::Buffering;
-    }
-
-    return ChromecastPlaybackState::Idle;
+    return Lookup(kPlayerStates, playerState).value_or(CastPlaybackState::Idle);
 }
 
 // contentUrl is a URL for browser/Default Media Receiver casts (e.g.
@@ -65,19 +57,19 @@ std::string DescribeStatus(const ChromecastPlaybackStatus& status)
 
     switch (status.state)
     {
-        case ChromecastPlaybackState::Unreachable:
+        case CastPlaybackState::Unreachable:
             return "unreachable";
-        case ChromecastPlaybackState::Idle:
+        case CastPlaybackState::Idle:
             return "idle (no stream)";
-        case ChromecastPlaybackState::Active:
+        case CastPlaybackState::Active:
             return "app running (" + status.appDisplayName + "), playback state unknown";
-        case ChromecastPlaybackState::Buffering:
+        case CastPlaybackState::Buffering:
             description = "buffering (" + status.appDisplayName + ")";
             break;
-        case ChromecastPlaybackState::Playing:
+        case CastPlaybackState::Playing:
             description = "playing (" + status.appDisplayName + ")";
             break;
-        case ChromecastPlaybackState::Paused:
+        case CastPlaybackState::Paused:
             description = "paused (" + status.appDisplayName + ")";
             break;
     }
@@ -119,11 +111,11 @@ ChromecastPlaybackStatus ChromecastStatus::Query(const std::string& ipAddress, i
 
     if (!media->hasApp)
     {
-        result.state = ChromecastPlaybackState::Idle;
+        result.state = CastPlaybackState::Idle;
         return result;
     }
 
-    result.state = ChromecastPlaybackState::Active;
+    result.state = CastPlaybackState::Active;
     result.appDisplayName = media->appDisplayName;
 
     if (!media->hasMedia)

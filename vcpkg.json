@@ -9,6 +9,7 @@
     "mdns",
     "mbedtls",
     "pugixml",
+    "chromaprint",
     {
       "name": "libdatachannel",
       "default-features": false,

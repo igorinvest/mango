@@ -3,6 +3,7 @@
 #include "../log/Log.hpp"
 #include "forwarding/ForwardMessages.hpp"
 #include "push/PushMessages.hpp"
+#include "signaling/MessageHandlers.hpp"
 #include "signaling/SignalingMessages.hpp"
 #include "signaling/SignalingRouter.hpp"
 
@@ -272,31 +273,30 @@ void RemoteHostModule::OnMessage(const std::string& peerId, const std::string& t
 // result, the pushed playback's status.
 bool RemoteHostModule::OnPushMessage(const std::string& peerId, const std::string& type, const std::string& text)
 {
-    if (type == "receiverTargets")
-    {
-        if (const auto message = signaling::Read<ReceiverTargetsMessage>(text))
-        {
-            Log::Info(LogCategory::Remote, "client {} offers {} devices to play on", NameOf(peerId),
-                message->targets.size());
-            m_targets.Set(peerId, NameOf(peerId), message->targets);
-            m_callbacks.onChanged();
-        }
-        return true;
-    }
-    if (type == "castStatus")
-    {
-        if (auto status = signaling::Read<CastStatusMessage>(text))
-        {
-            m_targets.SetStatus(peerId, std::move(*status));
-        }
-        return true;
-    }
-    if (type == "castRequestResult")
-    {
-        m_push.HandleResult(peerId, text);
-        return true;
-    }
-    return false;
+    using Self = RemoteHostModule;
+    static constexpr NameTable<MessageHandler<Self>, 3> kHandlers{{
+        {"receiverTargets", &ReadThen<ReceiverTargetsMessage, &Self::OnReceiverTargets>},
+        {"castStatus", &ReadThen<CastStatusMessage, &Self::OnCastStatus>},
+        {"castRequestResult", &PassText<&Self::OnCastRequestResult>},
+    }};
+    return Dispatch(kHandlers, *this, type, peerId, text);
+}
+
+void RemoteHostModule::OnReceiverTargets(const std::string& peerId, const ReceiverTargetsMessage& message)
+{
+    Log::Info(LogCategory::Remote, "client {} offers {} devices to play on", NameOf(peerId), message.targets.size());
+    m_targets.Set(peerId, NameOf(peerId), message.targets);
+    m_callbacks.onChanged();
+}
+
+void RemoteHostModule::OnCastStatus(const std::string& peerId, CastStatusMessage status)
+{
+    m_targets.SetStatus(peerId, std::move(status));
+}
+
+void RemoteHostModule::OnCastRequestResult(const std::string& peerId, const std::string& text)
+{
+    m_push.HandleResult(peerId, text);
 }
 
 void RemoteHostModule::OnFrame(const std::string& peerId, const std::string& bytes)
@@ -315,6 +315,7 @@ void RemoteHostModule::OnLinkUp(const std::string& peerId, std::shared_ptr<LinkT
     {
         m_adapters[peerId] = std::make_unique<ForwardingAdapter>(std::move(transport), m_source.AdapterHost());
     }
+    m_source.OnLinkUp(peerId);
 }
 
 // Cancels the client's requests: they end now rather than at their

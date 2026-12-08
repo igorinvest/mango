@@ -3,8 +3,8 @@
 #include <charconv>
 #include <chrono>
 #include <ctime>
-#include <format>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -12,21 +12,33 @@
 #include <string_view>
 #include <vector>
 
-#include "../pipeline/library/Library.hpp"
-#include "DashManifest.hpp"
+#include "../log/Log.hpp"
 #include "../pipeline/StreamId.hpp"
-#include "../remote/forwarding/RemoteLinkHandler.hpp"
+#include "../pipeline/library/Library.hpp"
 #include "../pipeline/stream/StreamManager.hpp"
 #include "../pipeline/stream/subtitles/SubtitleExtractor.hpp"
-#include "../media/StreamOutputLayout.hpp"
-#include "NetworkUtils.hpp"
-#include "ProgressiveStream.hpp"
+#include "DashManifest.hpp"
 #include "RequestGuard.hpp"
 #include "StreamActivity.hpp"
-#include "../log/Log.hpp"
+#include "network/NetworkUtils.hpp"
+#include "pipeline/stream/StreamOutputLayout.hpp"
 
 namespace
 {
+
+// The Content-Type of a stream file, by its extension.
+std::string MimeTypeOf(const std::string& filename)
+{
+    if (filename.find(".m3u8") != std::string::npos) return "application/vnd.apple.mpegurl";
+    if (filename.find(".m4s") != std::string::npos) return "video/mp4";
+    if (filename.find(".ts") != std::string::npos) return "video/MP2T";
+    if (filename.find(".mp4") != std::string::npos) return "video/mp4";
+    if (filename.find(".vtt") != std::string::npos) return "text/vtt";
+    if (filename.find(".mpd") != std::string::npos) return "application/dash+xml";
+
+    return "application/octet-stream";
+}
+
 // The Chromecast is told about every text subtitle track at LOAD and fetches
 // them all right away, but a 404 for any one of them turns subtitles off for
 // the whole session — so a request for a track still being extracted waits
@@ -184,7 +196,7 @@ struct StreamFile
 // only compared, never joined onto a path.
 std::optional<StreamFile> ResolveStreamFile(const std::string &streamId, const std::string &filename)
 {
-    if (!RequestGuard::IsSafePathSegment(filename))
+    if (!RequestGuard::IsSafePathSegment(filename) || !StreamOutputLayout::IsServed(filename))
     {
         return std::nullopt;
     }
@@ -244,9 +256,10 @@ namespace fs = std::filesystem;
 
 ServerWrapper::~ServerWrapper() { Close(); }
 
-void ServerWrapper::SetRemoteHandler(RemoteHandler handler)
+void ServerWrapper::SetRemoteHandler(std::string routePattern, RemoteHandler handler)
 {
     std::lock_guard lock(m_mutex);
+    m_remoteRoutePattern = std::move(routePattern);
     m_remoteHandler = std::move(handler);
 }
 
@@ -254,6 +267,12 @@ void ServerWrapper::SetDlnaHandler(RemoteHandler handler)
 {
     std::lock_guard lock(m_mutex);
     m_dlnaHandler = std::move(handler);
+}
+
+void ServerWrapper::SetProgressiveHandler(ProgressiveHandler handler)
+{
+    std::lock_guard lock(m_mutex);
+    m_progressiveHandler = std::move(handler);
 }
 
 std::optional<std::string> ServerWrapper::Listen(const std::string &ip)
@@ -434,7 +453,7 @@ void ServerWrapper::setupCorsRoutes()
 void ServerWrapper::setupStreamRoutes()
 {
     m_server->Get("/stream/:streamid/:filename",
-        [](const httplib::Request &req, httplib::Response &res)
+        [progressive = m_progressiveHandler](const httplib::Request& req, httplib::Response& res)
         {
             const std::string filename = req.path_params.at("filename");
             const Log::StreamScope scope(req.path_params.at("streamid"));
@@ -449,7 +468,12 @@ void ServerWrapper::setupStreamRoutes()
 
             if (IsProgressiveEntry(resolved->stream, filename))
             {
-                ProgressiveStream::Serve(req, res, resolved->stream, req.path_params.at("streamid"));
+                if (!progressive)
+                {
+                    res.status = 404;
+                    return;
+                }
+                progressive(req, res, resolved->stream, req.path_params.at("streamid"));
                 return;
             }
 
@@ -466,7 +490,7 @@ void ServerWrapper::setupStreamRoutes()
 
             StreamActivity::NoteRequest(resolved->stream.owner);
 
-            std::string mime = NetworkUtils::Get_mime_type(filename);
+            std::string mime = MimeTypeOf(filename);
 
             res.set_header("Access-Control-Allow-Origin", "*");
             res.set_header("Access-Control-Expose-Headers", "Content-Length, Content-Range");
@@ -556,16 +580,11 @@ void ServerWrapper::setupCoverRoute()
 // ever talks to this server. Called with m_mutex held (see setupRoutes).
 void ServerWrapper::setupRemoteRoute()
 {
-    m_server->Get(mango::remote::RemoteLinkHandler::kRoutePattern,
-        [handler = m_remoteHandler](const httplib::Request &req, httplib::Response &res)
-        {
-            if (!handler)
-            {
-                res.status = 404;
-                return;
-            }
-            handler(req, res);
-        });
+    if (m_remoteRoutePattern.empty() || !m_remoteHandler)
+    {
+        return;
+    }
+    m_server->Get(m_remoteRoutePattern, m_remoteHandler);
 }
 
 // The DLNA media server's descriptions and control (see SetDlnaHandler).

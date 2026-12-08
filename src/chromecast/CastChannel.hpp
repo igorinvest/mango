@@ -5,6 +5,8 @@
 #include <optional>
 #include <string>
 
+#include "CastPlaybackState.hpp"
+
 namespace mango
 {
 
@@ -20,7 +22,7 @@ struct ActiveMediaSession
 
     int mediaSessionId = 0;
     std::string playerState;  // "PLAYING", "PAUSED", "BUFFERING", or "IDLE"
-    std::string idleReason;   // why it's IDLE: "FINISHED", "CANCELLED", "INTERRUPTED", "ERROR"; else empty
+    std::optional<IdleReason> idleReason;  // why it's IDLE; else none
     std::string mediaTitle;
     std::string contentUrl;
     double currentTime = 0.0;

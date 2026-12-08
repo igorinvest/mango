@@ -3,11 +3,15 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <mutex>
 #include <optional>
 #include <string_view>
 #include <thread>
+#include <utility>
+#include <vector>
 
 // Windows has no generic "ask nicely" signal for an arbitrary process, and a
 // GUI app has no console to send Ctrl+Break through without popping one open
@@ -107,119 +111,238 @@ struct SpawnResult
     HANDLE processHandle = nullptr;
     DWORD processId = 0;
     HANDLE stdinWriteHandle = nullptr;
+    HANDLE stdoutReadHandle = nullptr;
 };
 
-std::optional<HANDLE> OpenInheritableOutputFile(
-    const std::filesystem::path& path, const SECURITY_ATTRIBUTES& inheritable)
+// Every handle is created non-inheritable. The child's own ends become
+// inheritable only while CreateProcess runs, under this lock, and the child
+// gets exactly those (PROC_THREAD_ATTRIBUTE_HANDLE_LIST). A process another
+// thread starts with inheritance on can only pick one up within that call;
+// a copy of a pipe's write end there would keep the pipe open after this
+// child exits.
+std::mutex& SpawnMutex()
 {
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
-        const_cast<SECURITY_ATTRIBUTES*>(&inheritable), CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    static std::mutex mutex;
+    return mutex;
+}
 
+void CloseIfSet(HANDLE handle)
+{
+    if (handle != nullptr && handle != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(handle);
+    }
+}
+
+// The child's three standard handles and the ends this process keeps.
+// Closes whatever it holds when destroyed; Release hands the kept ends over.
+struct ChildHandles
+{
+    HANDLE childStdin = nullptr;
+    HANDLE childStdout = nullptr;
+    HANDLE childStderr = nullptr;
+    // Opened here for the child; the others are this process's own.
+    bool ownsStdout = false;
+    bool ownsStderr = false;
+
+    HANDLE stdinWrite = nullptr;
+    HANDLE stdoutRead = nullptr;
+
+    ChildHandles() = default;
+    ChildHandles(const ChildHandles&) = delete;
+    ChildHandles& operator=(const ChildHandles&) = delete;
+
+    ~ChildHandles()
+    {
+        CloseChildEnds();
+        CloseIfSet(stdinWrite);
+        CloseIfSet(stdoutRead);
+    }
+
+    // After CreateProcess: the child has its own copies.
+    void CloseChildEnds()
+    {
+        CloseIfSet(std::exchange(childStdin, nullptr));
+        if (ownsStdout)
+        {
+            CloseIfSet(std::exchange(childStdout, nullptr));
+        }
+        if (ownsStderr)
+        {
+            CloseIfSet(std::exchange(childStderr, nullptr));
+        }
+    }
+};
+
+bool CreateStdinPipe(ChildHandles& handles)
+{
+    return CreatePipe(&handles.childStdin, &handles.stdinWrite, nullptr, 0) != FALSE;
+}
+
+std::optional<HANDLE> OpenOutputFile(const std::filesystem::path& path)
+{
+    HANDLE file = CreateFileW(
+        path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE)
     {
         return std::nullopt;
     }
-
     return file;
+}
+
+bool PrepareStdout(const ChildProcess::RedirectOptions& redirect, ChildHandles& handles)
+{
+    if (redirect.stdoutPipe)
+    {
+        handles.ownsStdout = true;
+        return CreatePipe(&handles.stdoutRead, &handles.childStdout, nullptr, 0) != FALSE;
+    }
+    if (redirect.stdoutPath)
+    {
+        const auto file = OpenOutputFile(*redirect.stdoutPath);
+        handles.ownsStdout = file.has_value();
+        handles.childStdout = file.value_or(nullptr);
+        return file.has_value();
+    }
+    handles.childStdout = GetStdHandle(STD_OUTPUT_HANDLE);
+    return true;
+}
+
+bool PrepareStderr(const ChildProcess::RedirectOptions& redirect, ChildHandles& handles)
+{
+    if (redirect.stderrPath)
+    {
+        const auto file = OpenOutputFile(*redirect.stderrPath);
+        handles.ownsStderr = file.has_value();
+        handles.childStderr = file.value_or(nullptr);
+        return file.has_value();
+    }
+    handles.childStderr = GetStdHandle(STD_ERROR_HANDLE);
+    return true;
+}
+
+bool IsInheritable(HANDLE handle)
+{
+    DWORD flags = 0;
+    return handle != nullptr && handle != INVALID_HANDLE_VALUE && GetHandleInformation(handle, &flags) &&
+           (flags & HANDLE_FLAG_INHERIT) != 0;
+}
+
+// What the child inherits: the handles opened for it, made inheritable now,
+// and this process's own standard handles where they already are. No
+// duplicates: CreateProcess refuses them.
+std::vector<HANDLE> InheritedHandles(const ChildHandles& handles)
+{
+    std::vector<HANDLE> inherited;
+    const auto add = [&inherited](HANDLE handle, bool owned)
+    {
+        if (owned)
+        {
+            SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        }
+        if (IsInheritable(handle) && std::ranges::find(inherited, handle) == inherited.end())
+        {
+            inherited.push_back(handle);
+        }
+    };
+    add(handles.childStdin, true);
+    add(handles.childStdout, handles.ownsStdout);
+    add(handles.childStderr, handles.ownsStderr);
+    return inherited;
+}
+
+// An attribute list naming the handles the child inherits.
+class HandleListAttribute
+{
+   public:
+    explicit HandleListAttribute(std::vector<HANDLE> handles) : m_handles(std::move(handles))
+    {
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        m_buffer.resize(size);
+        auto* list = List();
+        m_ready = InitializeProcThreadAttributeList(list, 1, 0, &size) &&
+                  UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, m_handles.data(),
+                      m_handles.size() * sizeof(HANDLE), nullptr, nullptr);
+    }
+    ~HandleListAttribute()
+    {
+        if (!m_buffer.empty())
+        {
+            DeleteProcThreadAttributeList(List());
+        }
+    }
+    HandleListAttribute(const HandleListAttribute&) = delete;
+    HandleListAttribute& operator=(const HandleListAttribute&) = delete;
+
+    [[nodiscard]] bool Ready() const { return m_ready; }
+    [[nodiscard]] LPPROC_THREAD_ATTRIBUTE_LIST List()
+    {
+        return reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(m_buffer.data());
+    }
+
+   private:
+    std::vector<HANDLE> m_handles;
+    std::vector<char> m_buffer;
+    bool m_ready = false;
+};
+
+std::optional<PROCESS_INFORMATION> CreateChild(const std::filesystem::path& executablePath,
+    const std::vector<std::string>& arguments, const ChildProcess::RedirectOptions& redirect,
+    const ChildHandles& handles)
+{
+    HandleListAttribute attribute(InheritedHandles(handles));
+    if (!attribute.Ready())
+    {
+        return std::nullopt;
+    }
+
+    STARTUPINFOEXW startupInfo{};
+    startupInfo.StartupInfo.cb = sizeof(startupInfo);
+    startupInfo.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startupInfo.StartupInfo.hStdInput = handles.childStdin;
+    startupInfo.StartupInfo.hStdOutput = handles.childStdout;
+    startupInfo.StartupInfo.hStdError = handles.childStderr;
+    startupInfo.lpAttributeList = attribute.List();
+
+    std::wstring commandLine = BuildCommandLine(executablePath, arguments);
+    const std::wstring workingDirectory =
+        redirect.workingDirectory ? redirect.workingDirectory->wstring() : std::wstring();
+    const DWORD flags = CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT |
+                        (redirect.lowestPriority ? IDLE_PRIORITY_CLASS : 0);
+
+    PROCESS_INFORMATION processInfo{};
+    if (!CreateProcessW(executablePath.c_str(), commandLine.data(), nullptr, nullptr, TRUE, flags, nullptr,
+            workingDirectory.empty() ? nullptr : workingDirectory.c_str(), &startupInfo.StartupInfo, &processInfo))
+    {
+        return std::nullopt;
+    }
+    return processInfo;
 }
 
 std::optional<SpawnResult> SpawnProcess(const std::filesystem::path& executablePath,
     const std::vector<std::string>& arguments, const ChildProcess::RedirectOptions& redirect)
 {
-    SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-
-    HANDLE stdinRead = nullptr;
-    HANDLE stdinWrite = nullptr;
-
-    if (!CreatePipe(&stdinRead, &stdinWrite, &inheritable, 0))
+    ChildHandles handles;
+    if (!CreateStdinPipe(handles) || !PrepareStdout(redirect, handles) || !PrepareStderr(redirect, handles))
     {
         return std::nullopt;
     }
 
-    SetHandleInformation(stdinWrite, HANDLE_FLAG_INHERIT, 0);
-
-    HANDLE stdoutHandle = GetStdHandle(STD_OUTPUT_HANDLE);
-    HANDLE ownedStdoutHandle = nullptr;
-
-    if (redirect.stdoutPath)
+    std::optional<PROCESS_INFORMATION> processInfo;
     {
-        const auto opened = OpenInheritableOutputFile(*redirect.stdoutPath, inheritable);
-
-        if (!opened)
-        {
-            CloseHandle(stdinRead);
-            CloseHandle(stdinWrite);
-
-            return std::nullopt;
-        }
-
-        ownedStdoutHandle = *opened;
-        stdoutHandle = ownedStdoutHandle;
+        const std::lock_guard spawnLock(SpawnMutex());
+        processInfo = CreateChild(executablePath, arguments, redirect, handles);
+        handles.CloseChildEnds();
     }
-
-    HANDLE stderrHandle = GetStdHandle(STD_ERROR_HANDLE);
-    HANDLE ownedStderrHandle = nullptr;
-
-    if (redirect.stderrPath)
+    if (!processInfo)
     {
-        const auto opened = OpenInheritableOutputFile(*redirect.stderrPath, inheritable);
-
-        if (!opened)
-        {
-            CloseHandle(stdinRead);
-            CloseHandle(stdinWrite);
-
-            if (ownedStdoutHandle)
-            {
-                CloseHandle(ownedStdoutHandle);
-            }
-
-            return std::nullopt;
-        }
-
-        ownedStderrHandle = *opened;
-        stderrHandle = ownedStderrHandle;
-    }
-
-    STARTUPINFOW startupInfo{};
-    startupInfo.cb = sizeof(startupInfo);
-    startupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startupInfo.hStdInput = stdinRead;
-    startupInfo.hStdOutput = stdoutHandle;
-    startupInfo.hStdError = stderrHandle;
-
-    PROCESS_INFORMATION processInfo{};
-    std::wstring commandLine = BuildCommandLine(executablePath, arguments);
-
-    const std::wstring workingDirectory =
-        redirect.workingDirectory ? redirect.workingDirectory->wstring() : std::wstring();
-
-    const BOOL created = CreateProcessW(executablePath.c_str(), commandLine.data(), nullptr, nullptr,
-        TRUE, CREATE_NO_WINDOW, nullptr, workingDirectory.empty() ? nullptr : workingDirectory.c_str(),
-        &startupInfo, &processInfo);
-
-    CloseHandle(stdinRead);
-
-    if (ownedStdoutHandle)
-    {
-        CloseHandle(ownedStdoutHandle);
-    }
-
-    if (ownedStderrHandle)
-    {
-        CloseHandle(ownedStderrHandle);
-    }
-
-    if (!created)
-    {
-        CloseHandle(stdinWrite);
-
         return std::nullopt;
     }
 
-    CloseHandle(processInfo.hThread);
-
-    return SpawnResult{processInfo.hProcess, processInfo.dwProcessId, stdinWrite};
+    CloseHandle(processInfo->hThread);
+    return SpawnResult{processInfo->hProcess, processInfo->dwProcessId, std::exchange(handles.stdinWrite, nullptr),
+        std::exchange(handles.stdoutRead, nullptr)};
 }
 
 }  // namespace
@@ -232,6 +355,7 @@ struct ChildProcess::Impl
     std::atomic<bool> exited{false};
     std::atomic<bool> exitedSuccessfully{false};
     std::thread monitorThread;
+    std::unique_ptr<PipeReader> stdoutPipe;
 
     ~Impl()
     {
@@ -378,6 +502,10 @@ std::unique_ptr<ChildProcess> ChildProcess::Start(const std::filesystem::path& e
     impl->processHandle = spawnResult->processHandle;
     impl->processId = spawnResult->processId;
     impl->stdinWriteHandle = spawnResult->stdinWriteHandle;
+    if (spawnResult->stdoutReadHandle)
+    {
+        impl->stdoutPipe = std::make_unique<PipeReader>(reinterpret_cast<std::intptr_t>(spawnResult->stdoutReadHandle));
+    }
 
     auto process = std::unique_ptr<ChildProcess>(new ChildProcess(std::move(impl)));
 
@@ -398,3 +526,5 @@ void ChildProcess::Stop() { m_impl->Stop(); }
 bool ChildProcess::Wait() { return m_impl->Wait(); }
 
 bool ChildProcess::IsRunning() const { return m_impl->IsRunning(); }
+
+std::unique_ptr<PipeReader> ChildProcess::TakeStdoutPipe() { return std::move(m_impl->stdoutPipe); }

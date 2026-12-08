@@ -12,9 +12,11 @@
 #include <string>
 #include <vector>
 
-#include "../../session/SessionThread.hpp"
-#include "../../pipeline/stream/profiles/PlaylistType.hpp"
 #include "ControlMessages.hpp"
+#include "pipeline/TrackRequest.hpp"
+#include "pipeline/stream/TranscodeStatus.hpp"
+#include "pipeline/stream/profiles/PlaylistType.hpp"
+#include "threading/SessionThread.hpp"
 
 namespace mango::remote
 {
@@ -96,6 +98,11 @@ class RemotePlayback
 
     [[nodiscard]] std::optional<Stream> Find(const std::string& entryId) const;
 
+    // Called on the remote thread each time a stream's Stream::transcode
+    // changes: a peer's status came, or a dropped link forgot it. Must only
+    // note it. Pass an empty function to stop. Any thread.
+    void SetTranscodeListener(std::function<void()> listener);
+
     // The entry whose stream on peerId is streamId (from a TV's content
     // URL); std::nullopt when it isn't one this device started.
     [[nodiscard]] std::optional<std::string> FindByStream(const std::string& peerId, const std::string& streamId) const;
@@ -142,6 +149,11 @@ class RemotePlayback
 
     mutable std::mutex m_mutex;
     std::map<std::string, Stream> m_streams;
+
+    // Called without m_mutex.
+    void NotifyTranscode();
+    std::mutex m_listenerMutex;
+    std::function<void()> m_transcodeListener;
 
     // Posted tasks hold it weakly: dropped once this is gone.
     std::shared_ptr<int> m_lifetime = std::make_shared<int>(0);

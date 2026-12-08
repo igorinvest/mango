@@ -3,7 +3,7 @@
 #include <string>
 
 // One way the backend can convert video for a protocol: what it makes and
-// with what. GetSupportedFormatsJson lists them as "conversion".
+// with what. Engine::GetSupportedFormats lists them as conversion.
 struct VideoEncoderOption
 {
     std::string codec;    // the output codec: "h264"

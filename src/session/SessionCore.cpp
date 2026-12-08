@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <cctype>
 #include <format>
-#include <glaze/glaze.hpp>
 
 #include "log/Log.hpp"
+#include "pipeline/stream/target/DeviceKind.hpp"
 #include "platform/Platform.hpp"
 
 namespace mango
@@ -23,10 +23,19 @@ std::int64_t UnixMs(std::chrono::system_clock::time_point at)
     return std::chrono::duration_cast<std::chrono::milliseconds>(at.time_since_epoch()).count();
 }
 
-template <typename T>
-std::string ToJson(const T& value)
+// The TV's state as the UI names it: an app with no media is idle too.
+std::string_view UiStateName(CastPlaybackState state)
 {
-    return glz::write_json(value).value_or("{}");
+    switch (state)
+    {
+        case CastPlaybackState::Unreachable: return "unreachable";
+        case CastPlaybackState::Idle:
+        case CastPlaybackState::Active: return "idle";
+        case CastPlaybackState::Buffering: return "buffering";
+        case CastPlaybackState::Playing: return "playing";
+        case CastPlaybackState::Paused: return "paused";
+    }
+    return "idle";
 }
 
 }  // namespace
@@ -35,7 +44,7 @@ SessionCore::SessionCore(std::unique_ptr<SessionBackend> backend, SessionTimings
     : m_backend(std::move(backend)),
       m_timings(timings),
       m_notifier(m_thread, timings.notifyInterval),
-      m_starter(*m_backend, m_thread, m_streamWorker, timings.streamReadyPollInterval,
+      m_starter(*m_backend, m_thread, m_streamWorker,
           StreamStarterCallbacks{
               .onSwitchedInPlace = [this](const StreamRequest& request,
                                        const StreamInitiation& result) { OnSwitchedInPlace(request, result); },
@@ -79,14 +88,13 @@ void SessionCore::Shutdown()
         m_backend->SetChangeListeners({}, {});
         m_backend->SetFileResetListener({});
         m_backend->SetRemoteNoticeListener({});
+        m_backend->SetTranscodeListener({});
     }
 }
 
 void SessionCore::Post(SessionThread::Task task) { m_thread.Post(std::move(task)); }
 
 void SessionCore::SetChangedHandler(SessionChangedHandler handler) { m_notifier.SetHandler(std::move(handler)); }
-
-std::string SessionCore::GetPartJson(SessionPart part) const { return m_snapshots.Get(part); }
 
 // ---- Setup and housekeeping ------------------------------------------------
 
@@ -104,6 +112,7 @@ void SessionCore::Start()
         { Post([this, file, backup] { OnFileReset(file, backup); }); });
     m_backend->SetRemoteNoticeListener([this](const std::string& code, const NoticeParams& params)
         { Post([this, code, params] { OnRemoteNotice(code, params); }); });
+    m_backend->SetTranscodeListener([this] { Post([this] { OnTranscodeChanged(); }); });
 
     m_lastUsedDeviceId = m_backend->ReadSessionSetting(kLastUsedDeviceKey).value_or("");
     RefreshSettings();
@@ -162,8 +171,15 @@ void SessionCore::Housekeeping()
 {
     RefreshPeerDevices();
     RefreshServer();
-    RefreshTranscode();
     RefreshSleep();
+}
+
+// A progress event: the cards, the sleep and a waiting stream start learn
+// of it at once.
+void SessionCore::OnTranscodeChanged()
+{
+    RefreshTranscode();
+    m_starter.OnConversionProgress();
 }
 
 void SessionCore::RefreshServer()
@@ -347,6 +363,12 @@ void SessionCore::SetOneStreamAtATime(bool enabled)
     RefreshSettings();
 }
 
+void SessionCore::SetSkipIntrosAndCredits(bool enabled)
+{
+    m_backend->SetSkipIntrosAndCredits(enabled);
+    RefreshSettings();
+}
+
 void SessionCore::SetListenOnlyWhileStreaming(bool enabled)
 {
     m_backend->SetListenOnlyWhileStreaming(enabled);
@@ -365,7 +387,7 @@ void SessionCore::SetDlnaServerEnabled(bool enabled)
 // On: a scan finds them again.
 void SessionCore::SetDeviceKindEnabled(const std::string& kind, bool enabled)
 {
-    if (kind != "chromecast" && kind != "dlna" && kind != "localPlayer")
+    if (kind != DeviceKind::Chromecast && kind != DeviceKind::Dlna && kind != DeviceKind::LocalPlayerSwitch)
     {
         Log::Warning(LogCategory::UI, "unknown device kind '{}'", kind);
         return;
@@ -375,7 +397,7 @@ void SessionCore::SetDeviceKindEnabled(const std::string& kind, bool enabled)
     RefreshSettings();
     KeepOrPickSelection();
     PublishDevices();
-    if (enabled && kind != "localPlayer")
+    if (enabled && kind != DeviceKind::LocalPlayerSwitch)
     {
         RefreshDevices();
     }
@@ -558,7 +580,7 @@ std::vector<SessionDevice> SessionCore::Receivers() const
 std::vector<std::string> SessionCore::SearchedKinds() const
 {
     std::vector<std::string> kinds;
-    for (const auto* kind : {"chromecast", "dlna"})
+    for (const auto* kind : {DeviceKind::Chromecast, DeviceKind::Dlna})
     {
         if (IsSearched(kind))
         {
@@ -570,11 +592,11 @@ std::vector<std::string> SessionCore::SearchedKinds() const
 
 bool SessionCore::IsSearched(const std::string& kind) const
 {
-    if (kind == "chromecast")
+    if (kind == DeviceKind::Chromecast)
     {
         return m_settings.searchChromecast;
     }
-    return kind != "dlna" || m_settings.searchDlna;
+    return kind != DeviceKind::Dlna || m_settings.searchDlna;
 }
 
 // The selected device, unless it's the app's own player (or nothing).
@@ -598,14 +620,14 @@ bool SessionCore::IsLocalPlayerSelected() const
 
 bool SessionCore::IsLocalTarget(const std::string& target)
 {
-    return target == "airplay" || target == "local";
+    return target == DeviceKind::Airplay || target == DeviceKind::Local;
 }
 
 bool SessionCore::IsPolledTarget(const std::string& target) { return !target.empty() && !IsLocalTarget(target); }
 
 std::string SessionCore::LocalDeviceKey() const
 {
-    if (!m_localPlayer || m_localPlayer->kind != "local")
+    if (!m_localPlayer || m_localPlayer->kind != DeviceKind::Local)
     {
         return {};
     }
@@ -648,72 +670,32 @@ void SessionCore::PublishAll()
     PublishNotices();
 }
 
-void SessionCore::PublishServer()
-{
-    if (m_snapshots.Store(SessionPart::Server, ToJson(m_server)))
-    {
-        m_notifier.Mark(SessionPart::Server);
-    }
-}
+void SessionCore::PublishServer() { Publish(m_server); }
 
 void SessionCore::PublishLibrary()
 {
     m_library.trackChoices = BuildTrackChoices();
-    if (m_snapshots.Store(SessionPart::Library, ToJson(m_library)))
-    {
-        m_notifier.Mark(SessionPart::Library);
-    }
+    Publish(m_library);
 }
 
-void SessionCore::PublishTranscode()
-{
-    if (m_snapshots.Store(SessionPart::Transcode, ToJson(m_transcode)))
-    {
-        m_notifier.Mark(SessionPart::Transcode);
-    }
-}
+void SessionCore::PublishTranscode() { Publish(m_transcode); }
 
 void SessionCore::PublishDevices()
 {
-    const DevicesState state{Receivers(), m_discovering, m_discoveryFailed, m_selectedReceiverId};
-    if (m_snapshots.Store(SessionPart::Devices, ToJson(state)))
-    {
-        m_notifier.Mark(SessionPart::Devices);
-    }
+    Publish(DevicesState{Receivers(), m_discovering, m_discoveryFailed, m_selectedReceiverId});
 }
 
 void SessionCore::PublishNowPlaying()
 {
     UpdatePushSnapshot();
-    if (m_snapshots.Store(SessionPart::NowPlaying, ToJson(BuildNowPlaying())))
-    {
-        m_notifier.Mark(SessionPart::NowPlaying);
-    }
+    Publish(BuildNowPlaying());
 }
 
-void SessionCore::PublishAutoplay()
-{
-    if (m_snapshots.Store(SessionPart::Autoplay, ToJson(BuildAutoplay())))
-    {
-        m_notifier.Mark(SessionPart::Autoplay);
-    }
-}
+void SessionCore::PublishAutoplay() { Publish(BuildAutoplay()); }
 
-void SessionCore::PublishSettings()
-{
-    if (m_snapshots.Store(SessionPart::Settings, ToJson(m_settings)))
-    {
-        m_notifier.Mark(SessionPart::Settings);
-    }
-}
+void SessionCore::PublishSettings() { Publish(m_settings); }
 
-void SessionCore::PublishNotices()
-{
-    if (m_snapshots.Store(SessionPart::Notice, ToJson(m_notices.State())))
-    {
-        m_notifier.Mark(SessionPart::Notice);
-    }
-}
+void SessionCore::PublishNotices() { Publish(m_notices.State()); }
 
 // ---- Notices ---------------------------------------------------------------
 
@@ -779,9 +761,7 @@ std::string SessionCore::PlaybackStateName() const
     }
     if (const auto& status = m_tracker.Status())
     {
-        std::string state = status->state;
-        std::ranges::transform(state, state.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return state == "active" ? "idle" : state;
+        return std::string(UiStateName(status->state));
     }
     return m_local.url.empty() ? "none" : "local";
 }
@@ -804,7 +784,7 @@ NowPlayingState SessionCore::BuildNowPlaying() const
     }
     if (const auto& status = m_tracker.Status())
     {
-        state.tvState = status->state;
+        state.tvState = CastPlaybackStates::Name(status->state);
         state.tvMediaTitle = status->mediaTitle;
         state.tvAppDisplayName = status->appDisplayName;
         state.positionSeconds = status->currentTimeSeconds;

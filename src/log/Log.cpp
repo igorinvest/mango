@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "../common/Lookup.hpp"
 #include "../configuration/Settings.hpp"
 #include "../platform/OsVersion.hpp"
 #include "Logger.hpp"
@@ -110,23 +111,13 @@ std::optional<LogLevel> LevelFromString(std::string_view level)
     std::string lower(level);
     std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
-    if (lower == "error")
-    {
-        return LogLevel::Error;
-    }
-    if (lower == "warning")
-    {
-        return LogLevel::Warning;
-    }
-    if (lower == "info")
-    {
-        return LogLevel::Info;
-    }
-    if (lower == "debug")
-    {
-        return LogLevel::Debug;
-    }
-    return std::nullopt;
+    static constexpr NameTable<LogLevel, 4> kLevels{{
+        {"error", LogLevel::Error},
+        {"warning", LogLevel::Warning},
+        {"info", LogLevel::Info},
+        {"debug", LogLevel::Debug},
+    }};
+    return Lookup(kLevels, lower);
 }
 
 }  // namespace Log

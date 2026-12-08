@@ -5,24 +5,6 @@
 namespace mango
 {
 
-bool SessionSnapshots::Store(SessionPart part, std::string json)
-{
-    std::lock_guard lock(m_mutex);
-    auto& stored = m_json[static_cast<std::size_t>(part)];
-    if (stored == json)
-    {
-        return false;
-    }
-    stored = std::move(json);
-    return true;
-}
-
-std::string SessionSnapshots::Get(SessionPart part) const
-{
-    std::lock_guard lock(m_mutex);
-    return m_json[static_cast<std::size_t>(part)];
-}
-
 ChangeNotifier::ChangeNotifier(SessionThread& thread, std::chrono::milliseconds interval)
     : m_thread(thread), m_interval(interval)
 {

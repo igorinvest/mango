@@ -12,6 +12,7 @@
 #include "encoders/EncoderDrivers.hpp"
 #include "encoders/VideoEncoderProbe.hpp"
 #include "../../log/Log.hpp"
+#include "../../platform/ChildProcess.hpp"
 
 std::optional<MediaInfo> FfmpegBackend::Probe(const std::filesystem::path& file)
 {
@@ -52,7 +53,7 @@ std::expected<std::unique_ptr<Conversion>, ConversionError> FfmpegBackend::Start
     const auto& videoDriver = run->driver ? *run->driver : namedEncoder;
 
     auto conversion = FfmpegConversion::Start(*run->install,
-        FFmpegArgumentFormatter::Format(request, videoDriver), request.outputFolder,
+        FFmpegArgumentFormatter::Format(request, videoDriver), request.outputFolder, request.onProgress,
         std::move(onExit));
     if (!conversion)
     {
@@ -104,6 +105,20 @@ bool FfmpegBackend::ExtractCover(
     // the image got written.
     RunToCompletion(CoverArguments(file, source, output));
     return File::Exists(output);
+}
+
+bool FfmpegBackend::DecodeAudio(const AudioDecodeRequest& request)
+{
+    const auto* install = FFmpegInstalls::Primary();
+    if (!install)
+    {
+        return false;
+    }
+    ChildProcess::RedirectOptions options;
+    options.stderrPath = request.logFile;
+    options.lowestPriority = request.lowestPriority;
+    auto process = ChildProcess::Start(install->ffmpeg, AudioDecodeArguments(request), std::move(options));
+    return process && process->Wait();
 }
 
 void FfmpegBackend::StartProbe() { FFmpegStartupProbe::Get().Start(); }
@@ -264,6 +279,13 @@ std::vector<std::string> FfmpegBackend::CoverArguments(
             return {"-loglevel", "error", "-y", "-ss", std::to_string(source.frameSeconds), "-i",
                 input, "-frames:v", "1", outputPath};
     }
+}
+
+std::vector<std::string> FfmpegBackend::AudioDecodeArguments(const AudioDecodeRequest& request)
+{
+    return {"-nostdin", "-loglevel", "error", "-y", "-i", File::ToUtf8(request.input), "-map", "0:a:0", "-vn",
+        "-sn", "-dn", "-ac", "1", "-ar", std::to_string(request.sampleRate), "-f", "s16le",
+        File::ToUtf8(request.output)};
 }
 
 std::unique_ptr<MediaJob> FfmpegBackend::StartPrimary(

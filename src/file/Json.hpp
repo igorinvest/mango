@@ -19,6 +19,24 @@ class Json
     template <typename T>
     static std::optional<T> ReadJsonFromFile(const std::filesystem::path &path);
 
+    // Glaze options that skip JSON object keys T doesn't declare, instead
+    // of erroring (Glaze's default is strict): for JSON only partly
+    // modeled here, or written by a newer version.
+    static constexpr glz::opts kLenient{.error_on_unknown_keys = false};
+
+    // json as a T, std::nullopt when it doesn't parse. Unknown keys are
+    // skipped (see kLenient).
+    template <typename T>
+    [[nodiscard]] static std::optional<T> ReadLenient(const std::string &json)
+    {
+        T value{};
+        if (glz::read<kLenient>(value, json))
+        {
+            return std::nullopt;
+        }
+        return value;
+    }
+
     // Same as ReadJsonFromFile, but ignores JSON object keys that aren't
     // declared on T instead of erroring (Glaze's default is strict). Use this
     // for externally-produced JSON we only partially model, e.g. ffprobe's
@@ -163,17 +181,5 @@ std::optional<T> Json::ReadJsonFromFileLenient(const std::filesystem::path &path
         return std::nullopt;
     }
 
-    std::string buffer(std::istreambuf_iterator<char>(file), {});
-
-    T value;
-
-    constexpr glz::opts lenientOpts{.error_on_unknown_keys = false};
-    auto error = glz::read<lenientOpts>(value, buffer);
-
-    if (error)
-    {
-        return std::nullopt;
-    }
-
-    return value;
+    return ReadLenient<T>(std::string(std::istreambuf_iterator<char>(file), {}));
 }

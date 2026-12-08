@@ -2,7 +2,7 @@
 
 #include "DlnaServerDescription.hpp"
 #include "log/Log.hpp"
-#include "server/NetworkUtils.hpp"
+#include "network/NetworkUtils.hpp"
 
 namespace mango
 {

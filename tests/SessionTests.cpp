@@ -7,14 +7,14 @@
 #include <thread>
 
 #include "FakeSessionBackend.hpp"
-#include "TestCheck.hpp"
 #include "session/ChangeNotifier.hpp"
-#include "session/DirectFallbackWatch.hpp"
-#include "session/FolderAutoplay.hpp"
-#include "session/LibrarySections.hpp"
-#include "session/NoticeList.hpp"
-#include "session/Notices.hpp"
+#include "session/library/FolderAutoplay.hpp"
+#include "pipeline/library/LibrarySections.hpp"
+#include "session/notices/NoticeList.hpp"
+#include "session/notices/Notices.hpp"
+#include "session/playback/DirectFallbackWatch.hpp"
 #include "session/Session.hpp"
+#include "TestCheck.hpp"
 
 using namespace mango;
 using namespace std::chrono_literals;
@@ -40,12 +40,9 @@ bool WaitUntil(const std::function<bool()>& condition, std::chrono::milliseconds
 }
 
 template <typename T>
-T Part(const Session& session, SessionPart part)
+T Part(const Session& session)
 {
-    T value{};
-    constexpr glz::opts lenient{.error_on_unknown_keys = false};
-    (void)glz::read<lenient>(value, session.GetPartJson(part));
-    return value;
+    return session.Get<T>();
 }
 
 LibraryEntry Entry(const std::string& fastHash, const std::string& title, std::int64_t addedAt,
@@ -73,7 +70,6 @@ SessionTimings FastTimings()
         .castPollInterval = 30ms,
         .housekeepingInterval = 30ms,
         .libraryRefreshInterval = 5ms,
-        .streamReadyPollInterval = 5ms,
         .autoplayCountdown = 150ms,
         .directStallTimeout = 300ms,
     };
@@ -103,21 +99,21 @@ struct Fixture
         WaitUntil([this] { return Devices().selectedReceiverId == kDevice && !Library().entries.empty(); });
     }
 
-    DevicesState Devices() const { return Part<DevicesState>(*session, SessionPart::Devices); }
-    LibraryState Library() const { return Part<LibraryState>(*session, SessionPart::Library); }
-    NowPlayingState NowPlaying() const { return Part<NowPlayingState>(*session, SessionPart::NowPlaying); }
-    TranscodeStatus Transcode() const { return Part<TranscodeStatus>(*session, SessionPart::Transcode); }
-    AutoplayState Autoplay() const { return Part<AutoplayState>(*session, SessionPart::Autoplay); }
+    DevicesState Devices() const { return Part<DevicesState>(*session); }
+    LibraryState Library() const { return Part<LibraryState>(*session); }
+    NowPlayingState NowPlaying() const { return Part<NowPlayingState>(*session); }
+    TranscodeStatus Transcode() const { return Part<TranscodeStatus>(*session); }
+    AutoplayState Autoplay() const { return Part<AutoplayState>(*session); }
     // The newest notice; an empty one before the first.
     SessionNotice Notice() const
     {
-        const auto notices = Part<NoticeState>(*session, SessionPart::Notice).notices;
+        const auto notices = Part<NoticeState>(*session).notices;
         return notices.empty() ? SessionNotice{} : notices.back();
     }
-    std::vector<SessionNotice> Notices() const { return Part<NoticeState>(*session, SessionPart::Notice).notices; }
-    SettingsState Settings() const { return Part<SettingsState>(*session, SessionPart::Settings); }
+    std::vector<SessionNotice> Notices() const { return Part<NoticeState>(*session).notices; }
+    SettingsState Settings() const { return Part<SettingsState>(*session); }
 
-    void SetTv(const std::string& state, const std::string& fastHash, double position, const std::string& idleReason = "")
+    void SetTv(CastPlaybackState state, const std::string& fastHash, double position, std::optional<IdleReason> idleReason = std::nullopt)
     {
         auto lock = fake->Lock();
         fake->tvStatus = CastPlaybackStatus{.state = state,
@@ -139,7 +135,7 @@ struct Fixture
     {
         session->Play(fastHash, kFolderSection);
         WaitUntil([&] { return fake->CountCalls("load " + fastHash) > 0; });
-        SetTv("Playing", fastHash, 100);
+        SetTv(CastPlaybackState::Playing, fastHash, 100);
         WaitUntil([&] { return NowPlaying().state == "playing" && NowPlaying().fastHash == fastHash; });
         // One more poll, so the end detector has seen it playing.
         std::this_thread::sleep_for(80ms);
@@ -272,6 +268,9 @@ void FreshConversionWaitsReusedDoesNot()
         auto lock = f.fake->Lock();
         f.fake->streamStartReady = true;
     }
+    std::this_thread::sleep_for(50ms);
+    Check(f.fake->CountCalls("load") == 0, "ready, but no event yet: still waiting");
+    f.fake->NotifyTranscodeChanged();
     Check(WaitUntil([&] { return f.HasCall("load h1 start=120 sub=-1"); }), "cast once the first segments are ready");
 
     {
@@ -294,9 +293,9 @@ void SubtitleSwitchesInPlace()
 
     {
         auto lock = f.fake->Lock();
-        f.fake->subtitleSwitchResult = "TrackNotAvailable";
+        f.fake->subtitleSwitchResult = CastCommandResult::TrackNotAvailable;
     }
-    f.SetTv("Playing", "h1", 300);
+    f.SetTv(CastPlaybackState::Playing, "h1", 300);
     std::this_thread::sleep_for(80ms);
     f.session->SelectSubtitleTrack(4);
     Check(WaitUntil([&] { return f.HasCall("load h1 start=300 sub=4"); }), "otherwise reloaded where the TV is");
@@ -337,7 +336,7 @@ void FinishedStartsNextAfterCountdown()
 {
     Fixture f;
     f.PlayAndWatch("h1");
-    f.SetTv("Idle", "", 6000, "FINISHED");
+    f.SetTv(CastPlaybackState::Idle, "", 6000, IdleReason::Finished);
     Check(WaitUntil([&] { return f.Autoplay().countdownActive; }), "the countdown starts");
     Check(f.Autoplay().nextFastHash == "h2", "to the next episode");
     Check(f.Notice().code == "playbackFinished", "the end is a notice");
@@ -350,7 +349,7 @@ void CancelAndNow()
 {
     Fixture f;
     f.PlayAndWatch("h1");
-    f.SetTv("Idle", "", 6000, "FINISHED");
+    f.SetTv(CastPlaybackState::Idle, "", 6000, IdleReason::Finished);
     WaitUntil([&] { return f.Autoplay().countdownActive; });
     f.session->CancelAutoplay();
     Check(WaitUntil([&] { return !f.Autoplay().countdownActive; }), "Cancel stops the countdown");
@@ -375,7 +374,7 @@ void UnreadableFilesAreSkipped()
     f.fake->NotifyLibraryChanged();
     WaitUntil([&] { return f.Library().entries.size() == 5; });
     f.PlayAndWatch("h1");
-    f.SetTv("Idle", "", 6000, "FINISHED");
+    f.SetTv(CastPlaybackState::Idle, "", 6000, IdleReason::Finished);
 
     Check(WaitUntil([&] { return f.fake->CountCalls("initiate h4") == 1; }), "unreadable files are skipped");
     std::this_thread::sleep_for(100ms);
@@ -428,12 +427,12 @@ void SettingsChangedElsewhereShow()
         });
 
     f.fake->ChangeSettingElsewhere("4k");
-    Check(WaitUntil([&] { return Part<SettingsState>(*f.session, SessionPart::Settings).encodingPreset == "4k"; }),
+    Check(WaitUntil([&] { return Part<SettingsState>(*f.session).encodingPreset == "4k"; }),
         "a setting changed elsewhere shows up");
     Check(WaitUntil([&] { return settingsChanges > 0; }), "and the handler is told");
 
     f.session->SetSortOrder("name");
-    Check(WaitUntil([&] { return Part<SettingsState>(*f.session, SessionPart::Settings).librarySortOrder == "name"; }),
+    Check(WaitUntil([&] { return Part<SettingsState>(*f.session).librarySortOrder == "name"; }),
         "the sort order is a setting");
     Check(f.fake->ReadSessionSetting("librarySortOrder") == "name", "kept by the engine");
 }
@@ -441,7 +440,7 @@ void SettingsChangedElsewhereShow()
 void RestoresWhatTheTvPlays()
 {
     Fixture f;
-    f.SetTv("Playing", "h2", 300);
+    f.SetTv(CastPlaybackState::Playing, "h2", 300);
     Check(WaitUntil([&] { return f.NowPlaying().fastHash == "h2"; }), "the TV's file is taken back after a relaunch");
     Check(WaitUntil([&] { return f.HasCall("report h2 300"); }), "its progress is reported again");
     Check(f.Autoplay().sectionId == kFolderSection && f.Autoplay().nextFastHash == "h3", "its folder is the playlist");
@@ -460,6 +459,66 @@ void DeviceSelectionIsRemembered()
     f.session->RefreshDevices();
     Check(WaitUntil([&] { return f.Devices().devices.size() == 2 && f.Devices().selectedReceiverId == kDevice; }),
         "rediscovery picks the last used device, AirPlay is listed");
+}
+
+// "Skip intros and end credits": once on, the TV jumps over the intro when
+// it plays into it, once the conversion has got past it; once per
+// playback.
+void SkipsTheIntroOnTheTv()
+{
+    Fixture f;
+    {
+        auto lock = f.fake->Lock();
+        f.fake->entries[1].intro = SkipRange{150.0, 240.0};
+        f.fake->transcode = TranscodeStatus{.fastHash = "h2", .percent = 1.0, .error = ""};
+    }
+    f.fake->NotifyTranscodeChanged();
+    f.fake->NotifyLibraryChanged();
+    Check(WaitUntil([&] { return f.Library().entries.size() == 4 && f.Library().entries[1].intro.has_value(); }),
+        "the entry has its intro");
+    f.PlayAndWatch("h2");
+    f.SetTv(CastPlaybackState::Playing, "h2", 160);
+    std::this_thread::sleep_for(100ms);
+    Check(!f.HasCall("seek 240"), "setting off: nothing skipped");
+
+    f.session->SetSkipIntrosAndCredits(true);
+    Check(WaitUntil([&] { return f.Settings().skipIntrosAndCredits; }), "the setting is on");
+    std::this_thread::sleep_for(100ms);
+    Check(!f.HasCall("seek 240"), "converted only to 60 s: not yet");
+
+    {
+        auto lock = f.fake->Lock();
+        f.fake->transcode.percent = 5.0;
+    }
+    f.fake->NotifyTranscodeChanged();
+    Check(WaitUntil([&] { return f.HasCall("seek 240"); }), "converted to 300 s: to the intro's end");
+    std::this_thread::sleep_for(100ms);
+    Check(f.fake->CountCalls("seek 240") == 1, "only once");
+}
+
+// The intro is found while it already plays: the range reaches the session
+// through the library change, and the next poll still inside it skips.
+void SkipsAnIntroFoundWhilePlaying()
+{
+    Fixture f;
+    {
+        auto lock = f.fake->Lock();
+        f.fake->transcode = TranscodeStatus{.fastHash = "h2", .percent = 100.0, .error = ""};
+    }
+    f.fake->NotifyTranscodeChanged();
+    f.session->SetSkipIntrosAndCredits(true);
+    Check(WaitUntil([&] { return f.Settings().skipIntrosAndCredits; }), "the setting is on");
+    f.PlayAndWatch("h2");
+    f.SetTv(CastPlaybackState::Playing, "h2", 160);
+    std::this_thread::sleep_for(100ms);
+    Check(!f.HasCall("seek 240"), "no intro known yet: nothing skipped");
+
+    {
+        auto lock = f.fake->Lock();
+        f.fake->entries[1].intro = SkipRange{150.0, 240.0};
+    }
+    f.fake->NotifyLibraryChanged();
+    Check(WaitUntil([&] { return f.HasCall("seek 240"); }), "found mid-intro: to the intro's end");
 }
 
 // Windows and Linux: "This PC" plays over HLS with its own device key, and
@@ -630,7 +689,7 @@ void PreferenceCommands()
     f.session->ForgetFolderTracks();
     Check(WaitUntil([&] { return f.HasCall("forgetFolderTracks"); }), "forget goes to the engine");
     Check(f.HasCall("subtitleMode always"), "the mode goes to the engine");
-    const auto settings = Part<SettingsState>(*f.session, SessionPart::Settings);
+    const auto settings = Part<SettingsState>(*f.session);
     Check(settings.subtitleMode == "always" && settings.subtitleLanguages == std::vector<std::string>{"eng"} &&
               settings.audioLanguages == std::vector<std::string>{"jpn", "eng"},
         "the settings show the preferences");
@@ -730,17 +789,17 @@ void RemoteNoticesJoinTheList()
 void AppSettingsCommands()
 {
     Fixture f;
-    Check(f.Settings().showSystemNotifications && !f.Settings().logDebug, "the defaults");
+    Check(!f.Settings().showSystemNotifications && !f.Settings().logDebug, "the defaults");
     f.session->SetLogDebug(true);
-    f.session->SetShowSystemNotifications(false);
-    Check(WaitUntil([&] { return f.Settings().logDebug && !f.Settings().showSystemNotifications; }),
+    f.session->SetShowSystemNotifications(true);
+    Check(WaitUntil([&] { return f.Settings().logDebug && f.Settings().showSystemNotifications; }),
         "both show in the settings part");
 }
 
 // ---- Direct playback's fallback ---------------------------------------------
 
-CastPlaybackStatus Status(const std::string& state, const std::string& fastHash, double position,
-    const std::string& idleReason = "")
+CastPlaybackStatus Status(CastPlaybackState state, const std::string& fastHash, double position,
+    std::optional<IdleReason> idleReason = std::nullopt)
 {
     return CastPlaybackStatus{.state = state, .currentTimeSeconds = position, .fastHash = fastHash, .idleReason = idleReason};
 }
@@ -751,26 +810,26 @@ void DirectWatchVerdicts()
     const auto t0 = Watch::Clock::now();
     Watch watch(15s);
 
-    Check(watch.OnStatus(Status("Idle", "", 0, "ERROR"), t0) == Watch::Verdict::Watching, "not armed: nothing");
+    Check(watch.OnStatus(Status(CastPlaybackState::Idle, "", 0, IdleReason::Error), t0) == Watch::Verdict::Watching, "not armed: nothing");
 
     watch.Arm("r1", 40, t0);
-    Check(watch.OnStatus(Status("Buffering", "r1", 40), t0 + 1s) == Watch::Verdict::Watching, "first position");
-    Check(watch.OnStatus(Status("Playing", "r1", 44), t0 + 5s) == Watch::Verdict::Playing, "it moved: plays");
+    Check(watch.OnStatus(Status(CastPlaybackState::Buffering, "r1", 40), t0 + 1s) == Watch::Verdict::Watching, "first position");
+    Check(watch.OnStatus(Status(CastPlaybackState::Playing, "r1", 44), t0 + 5s) == Watch::Verdict::Playing, "it moved: plays");
     Check(!watch.IsArmed(), "done watching");
 
     watch.Arm("r1", 40, t0);
-    Check(watch.OnStatus(Status("Idle", "", 0, "ERROR"), t0 + 1s) == Watch::Verdict::FallBack, "load error");
+    Check(watch.OnStatus(Status(CastPlaybackState::Idle, "", 0, IdleReason::Error), t0 + 1s) == Watch::Verdict::FallBack, "load error");
     Check(watch.ResumeSeconds() == 40, "resumes at the load's start");
 
     watch.Arm("r1", 40, t0);
-    (void)watch.OnStatus(Status("Buffering", "r1", 41), t0 + 1s);
-    Check(watch.OnStatus(Status("Buffering", "r1", 41), t0 + 10s) == Watch::Verdict::Watching, "still buffering");
-    Check(watch.OnStatus(Status("Buffering", "r1", 41), t0 + 16s) == Watch::Verdict::FallBack, "stalled");
+    (void)watch.OnStatus(Status(CastPlaybackState::Buffering, "r1", 41), t0 + 1s);
+    Check(watch.OnStatus(Status(CastPlaybackState::Buffering, "r1", 41), t0 + 10s) == Watch::Verdict::Watching, "still buffering");
+    Check(watch.OnStatus(Status(CastPlaybackState::Buffering, "r1", 41), t0 + 16s) == Watch::Verdict::FallBack, "stalled");
     Check(watch.ResumeSeconds() == 41, "resumes where it got to");
 
     watch.Arm("r1", 0, t0);
-    Check(watch.OnStatus(Status("Playing", "other", 10), t0 + 1s) == Watch::Verdict::Watching, "another file");
-    Check(watch.OnStatus(Status("Paused", "r1", 0), t0 + 2s) == Watch::Verdict::Watching, "paused isn't progress");
+    Check(watch.OnStatus(Status(CastPlaybackState::Playing, "other", 10), t0 + 1s) == Watch::Verdict::Watching, "another file");
+    Check(watch.OnStatus(Status(CastPlaybackState::Paused, "r1", 0), t0 + 2s) == Watch::Verdict::Watching, "paused isn't progress");
 }
 
 void DirectLoadFallsBackToRelay()
@@ -780,12 +839,12 @@ void DirectLoadFallsBackToRelay()
         auto lock = f.fake->Lock();
         f.fake->directServerUrl = "http://10.0.0.9:8080";
     }
-    f.SetTv("Idle", "", 0);
+    f.SetTv(CastPlaybackState::Idle, "", 0);
     f.session->Play("h1", kFolderSection);
     Check(WaitUntil([&] { return f.HasCall("url http://10.0.0.9:8080/stream/s-h1/index.mpd"); }),
         "the TV gets the peer's own address");
 
-    f.SetTv("Idle", "", 0, "ERROR");
+    f.SetTv(CastPlaybackState::Idle, "", 0, IdleReason::Error);
     Check(WaitUntil([&] { return f.fake->CountCalls("relay h1") > 0; }), "a load error asks for the relay");
     Check(WaitUntil([&] { return f.HasCall("url http://10.0.0.2:8080/remote/peer/stream/s-h1/index.mpd"); }),
         "reloaded through the relay");
@@ -804,9 +863,9 @@ void DirectLoadThatPlaysStays()
     }
     f.session->Play("h1", kFolderSection);
     WaitUntil([&] { return f.fake->CountCalls("load h1") > 0; });
-    f.SetTv("Playing", "h1", 120);
+    f.SetTv(CastPlaybackState::Playing, "h1", 120);
     std::this_thread::sleep_for(100ms);
-    f.SetTv("Playing", "h1", 125);
+    f.SetTv(CastPlaybackState::Playing, "h1", 125);
     std::this_thread::sleep_for(500ms);
     Check(f.fake->CountCalls("relay h1") == 0, "playing direct: no fallback");
 }
@@ -839,9 +898,9 @@ void PushToPeerDevice()
     Check(WaitUntil([&] { return f.NowPlaying().target == "peer" && f.NowPlaying().fastHash == "h1"; }),
         "now playing on the peer's TV");
 
-    f.SetTv("Playing", "h1", 200);
+    f.SetTv(CastPlaybackState::Playing, "h1", 200);
     std::this_thread::sleep_for(100ms);
-    f.SetTv("Idle", "h1", 5990, "FINISHED");
+    f.SetTv(CastPlaybackState::Idle, "h1", 5990, IdleReason::Finished);
     Check(WaitUntil([&] { return f.HasCall("push h2 start=0 device=" + kPeerDevice); }, 3s),
         "autoplay pushes the next one");
 }
@@ -862,6 +921,23 @@ void PushToBusyPeer()
     Check(f.Notice().params["device"] == "Mum's TV · Mum's PC", "naming it");
 }
 
+// The cards follow progress events: housekeeping doesn't ask, so the
+// snapshot changes only when an event says so, and then at once.
+void TranscodeFollowsEvents()
+{
+    Fixture f;
+    {
+        auto lock = f.fake->Lock();
+        f.fake->transcode = {.fastHash = "h1", .percent = 40.0, .error = {}};
+    }
+    std::this_thread::sleep_for(100ms);
+    Check(f.Transcode().fastHash.empty(), "several housekeeping ticks: unchanged");
+
+    f.fake->NotifyTranscodeChanged();
+    Check(WaitUntil([&] { return f.Transcode().fastHash == "h1" && f.Transcode().percent == 40.0; }),
+        "an event: changed");
+}
+
 // The cards show what converts for the selected device: the app's own
 // stream for its TVs, the stream a paired Mango runs here for its devices.
 void TranscodeFollowsSelectedDevice()
@@ -873,6 +949,7 @@ void TranscodeFollowsSelectedDevice()
         f.fake->transcode = {.fastHash = "h1", .percent = 40.0, .error = {}};
         f.fake->peerTranscode = {.fastHash = "h2", .percent = 70.0, .error = {}};
     }
+    f.fake->NotifyTranscodeChanged();
     Check(WaitUntil([&] { return f.Transcode().fastHash == "h1"; }), "the app's TV: the app's conversion");
 
     WaitUntil([&] { return f.Devices().devices.size() == 2; });
@@ -903,10 +980,10 @@ void PlayForPeerRuns()
         std::lock_guard lock(mutex);
         Check(error.empty(), "without an error");
     }
-    f.SetTv("Playing", "h2", 40);
+    f.SetTv(CastPlaybackState::Playing, "h2", 40);
     Check(WaitUntil([&] {
         const auto playback = f.session->PeerPlayback("peerA");
-        return playback && playback->state == "playing" && playback->entryId == "h2";
+        return playback && playback->state == remote::PushState::Playing && playback->entryId == "h2";
     }), "the peer sees it playing");
     Check(!f.session->PeerPlayback("peerB"), "only the peer that pushed");
 
@@ -940,6 +1017,8 @@ std::vector<TestCase> SessionTestCases()
         {"session: section name order", SectionNameOrder},
         {"session: remote notices join the list", RemoteNoticesJoinTheList},
         {"session: section layout", SectionLayout},
+        {"session: skips the intro on the TV", SkipsTheIntroOnTheTv},
+        {"session: skips an intro found while playing", SkipsAnIntroFoundWhilePlaying},
         {"session: autoplay bookkeeping", AutoplayBookkeeping},
         {"session: notifier coalesces", NotifierCoalesces},
         {"session: play starts and casts", PlayStartsAndCasts},
@@ -973,6 +1052,7 @@ std::vector<TestCase> SessionTestCases()
         {"session: direct playback watch", DirectWatchVerdicts},
         {"session: push to a paired Mango's device", PushToPeerDevice},
         {"session: push to a busy device", PushToBusyPeer},
+        {"session: transcode follows progress events", TranscodeFollowsEvents},
         {"session: transcode follows the selected device", TranscodeFollowsSelectedDevice},
         {"session: a push plays like Play", PlayForPeerRuns},
         {"session: a push while B's user watches", PlayForPeerWhileBusy},

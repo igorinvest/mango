@@ -12,21 +12,21 @@
 #include <httplib.h>
 
 #include "FakeHttpServer.hpp"
-#include "TestCheck.hpp"
-#include "remote/streaming/ControlMessages.hpp"
-#include "remote/forwarding/ForwardMessages.hpp"
 #include "remote/forwarding/ForwardingAdapter.hpp"
 #include "remote/forwarding/ForwardingClient.hpp"
+#include "remote/forwarding/ForwardMessages.hpp"
+#include "remote/forwarding/RemoteLinkHandler.hpp"
 #include "remote/link/HelloMessage.hpp"
+#include "remote/signaling/SignalingMessages.hpp"
+#include "remote/streaming/ControlMessages.hpp"
 #include "remote/streaming/RemoteEntryId.hpp"
 #include "remote/streaming/RemoteHost.hpp"
 #include "remote/streaming/RemotePlayback.hpp"
 #include "remote/streaming/RemoteSource.hpp"
-#include "remote/forwarding/RemoteLinkHandler.hpp"
 #include "remote/streaming/RemoteTarget.hpp"
-#include "remote/signaling/SignalingMessages.hpp"
-#include "session/LibrarySections.hpp"
-#include "session/SessionThread.hpp"
+#include "pipeline/library/LibrarySections.hpp"
+#include "TestCheck.hpp"
+#include "threading/SessionThread.hpp"
 
 using namespace mango::remote;
 using namespace std::chrono_literals;
@@ -307,6 +307,22 @@ void TargetFitsTheSameVersion()
     }
 }
 
+// Every playlist B can pick, DLNA's progressive included, passes as is.
+void TargetKeepsEveryPlaylist()
+{
+    for (const auto playlist : {PlaylistType::DASH, PlaylistType::HLS, PlaylistType::Progressive})
+    {
+        auto mine = Hello::BuiltInInitiateExample().target;
+        mine.playlist = std::string(PlaylistTypes::Key(playlist));
+        const auto fitted = RemoteTarget::FitToExample(mine, BuiltInExampleJson());
+        const auto name = std::string(PlaylistTypes::Name(playlist));
+        Check(fitted.notApplied.empty(), name + " isn't left out");
+
+        const auto target = RemoteTarget::Read(fitted.json);
+        Check(target && target->playlist == playlist, name + " is what A streams");
+    }
+}
+
 // An older A: no rotation, no hdrSupported, only h264/aac, no 4k.
 constexpr std::string_view kOlderExample = R"({
   "target": {
@@ -436,6 +452,25 @@ struct ConvertingHost final : RemoteHost
     {
         return {.fastHash = CurrentStreamFastHash(peerId), .percent = percent.load(), .error = {}};
     }
+    void SetTranscodeListener(std::function<void(const std::string&)> listener) override
+    {
+        std::lock_guard lock(mutex);
+        onTranscode = std::move(listener);
+    }
+    // The conversion got to value: what the engine's progress events say.
+    void SetPercent(double value)
+    {
+        percent = value;
+        std::function<void(const std::string&)> listener;
+        {
+            std::lock_guard lock(mutex);
+            listener = onTranscode;
+        }
+        if (listener)
+        {
+            listener("peer-b");
+        }
+    }
     std::string Title(const std::string& fastHash) override { return fastHash; }
     void PlaybackStarted(const std::string&, double) override {}
     void ReportPlaybackProgress(const std::string&, const std::string&, double, int, int) override {}
@@ -444,6 +479,7 @@ struct ConvertingHost final : RemoteHost
     std::mutex mutex;
     std::string current;
     std::atomic<double> percent{40.0};
+    std::function<void(const std::string&)> onTranscode;
 };
 
 // A's RemoteSource and B's RemotePlayback back to back over two threads,
@@ -496,18 +532,23 @@ void TranscodeStatusReachesB()
     Check(WaitUntil([&] { return transcode() && transcode()->percent == 40.0; }, 3s), "the first status comes");
     Check(transcode() && transcode()->fastHash == entryId, "under B's id for the entry");
 
-    host->percent = 75.0;
-    Check(WaitUntil([&] { return transcode() && transcode()->percent == 75.0; }, 3s), "and keeps coming");
+    host->SetPercent(75.0);
+    Check(WaitUntil([&] { return transcode() && transcode()->percent == 75.0; }, 3s), "and each change comes");
 
     linkUp = false;
     threadB.Post([&] { playback->OnLinkDown(aId); });
     Check(WaitUntil([&] { return !transcode(); }, 3s), "a dropped link forgets it");
-    std::this_thread::sleep_for(1500ms);
-    Check(!transcode(), "nothing while it's down");
 
-    host->percent = 90.0;
+    host->SetPercent(90.0);
+    std::this_thread::sleep_for(100ms);
+    Check(!transcode(), "a change while it's down is lost");
+
     linkUp = true;
-    Check(WaitUntil([&] { return transcode() && transcode()->percent == 90.0; }, 3s), "back after a reconnect");
+    threadA.Post([&] { source.OnLinkUp(bId); });
+    Check(WaitUntil([&] { return transcode() && transcode()->percent == 90.0; }, 3s), "told again once it's back up");
+
+    host->SetPercent(95.0);
+    Check(WaitUntil([&] { return transcode() && transcode()->percent == 95.0; }, 3s), "and the changes after");
 
     threadA.Stop();
     threadB.Stop();
@@ -599,6 +640,7 @@ std::vector<TestCase> ForwardingTestCases()
         {"forwarding: link down", ForwardLinkDown},
         {"forwarding: B's /remote route", RemoteRouteServesTheTv},
         {"remote target: same version", TargetFitsTheSameVersion},
+        {"remote target: every playlist", TargetKeepsEveryPlaylist},
         {"remote target: older peer", TargetFitsAnOlderPeer},
         {"remote target: strict read on A", TargetReadIsStrict},
         {"remote control: messages read as envelopes", ControlMessagesReadAsEnvelopes},

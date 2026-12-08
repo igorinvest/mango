@@ -32,7 +32,7 @@ void LogStart(const std::filesystem::path& executable, const std::vector<std::st
 
 std::unique_ptr<FFmpegProcess> FFmpegProcess::Start(const FFmpegInstall& install,
     const std::vector<std::string>& arguments,
-    std::function<void(bool)> onExit, std::optional<std::filesystem::path> workingDirectory)
+    std::function<void(bool)> onExit, std::optional<std::filesystem::path> workingDirectory, bool pipeStdout)
 {
     if (arguments.empty())
     {
@@ -45,6 +45,7 @@ std::unique_ptr<FFmpegProcess> FFmpegProcess::Start(const FFmpegInstall& install
         options.stderrPath = *workingDirectory / kLogFileName;
     }
     options.workingDirectory = workingDirectory;
+    options.stdoutPipe = pipeStdout;
 
     LogStart(install.ffmpeg, arguments, workingDirectory);
 
@@ -81,3 +82,5 @@ void FFmpegProcess::Stop() { m_process->Stop(); }
 void FFmpegProcess::Wait() { m_process->Wait(); }
 
 bool FFmpegProcess::IsRunning() const { return m_process->IsRunning(); }
+
+std::unique_ptr<PipeReader> FFmpegProcess::TakeStdoutPipe() { return m_process->TakeStdoutPipe(); }

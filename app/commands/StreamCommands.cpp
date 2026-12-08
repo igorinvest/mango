@@ -5,7 +5,7 @@
 #include "commands/CastCommands.hpp"
 #include "commands/LibraryCommands.hpp"
 #include "console/ConsoleText.hpp"
-#include "session/Notices.hpp"
+#include "session/notices/Notices.hpp"
 
 namespace mango::cli
 {
@@ -60,11 +60,10 @@ std::optional<mango::StreamInitiation> Initiate(
     const CommandContext& context, const mango::LibraryEntry& entry, const StreamChoice& choice, PlaylistType playlist)
 {
     context.out().Print("Preparing {} ...", entry.title);
-    const auto result = ParseJson<mango::StreamInitiation>(
-        context.engine.InitiateStreamJson(entry.fastHash, choice.tracks, playlist));
-    if (!result || !result->success)
+    auto result = context.engine.InitiateStream(entry.fastHash, choice.tracks, playlist);
+    if (!result.success)
     {
-        context.out().Print("Couldn't start the stream: {}", result ? result->error : "no answer");
+        context.out().Print("Couldn't start the stream: {}", result.error);
         return std::nullopt;
     }
     return result;
@@ -74,7 +73,7 @@ using namespace std::chrono_literals;
 
 mango::NowPlayingState NowPlaying(const CommandContext& context)
 {
-    return context.watcher.Read<mango::NowPlayingState>(mango::SessionPart::NowPlaying);
+    return context.watcher.Read<mango::NowPlayingState>();
 }
 
 // The session prepares the stream (a fresh conversion gets its head start)
@@ -167,18 +166,18 @@ void PrintStreamUrl(const CommandContext& context, const Args& args)
 
 void ShowProgress(const CommandContext& context)
 {
-    const auto status = ParseJson<mango::TranscodeStatus>(context.engine.GetTranscodeStatusJson());
-    if (!status || status->fastHash.empty())
+    const auto status = context.engine.GetTranscodeStatus();
+    if (status.fastHash.empty())
     {
         context.out().Print("Nothing is converting.");
         return;
     }
-    if (!status->error.empty())
+    if (!status.error.empty())
     {
-        context.out().Print("{}: conversion failed ({})", status->fastHash, status->error);
+        context.out().Print("{}: conversion failed ({})", status.fastHash, status.error);
         return;
     }
-    context.out().Print("{}: {:.0f}% converted", status->fastHash, status->percent);
+    context.out().Print("{}: {:.0f}% converted", status.fastHash, status.percent);
 }
 
 }  // namespace

@@ -863,6 +863,31 @@ void Library::PersistFoldersLocked() const
     m_changes.Notify();
 }
 
+void Library::SetSkipRanges(
+    SkipKind kind, const std::vector<std::pair<std::string, std::optional<SkipRange>>>& ranges)
+{
+    std::lock_guard lock(m_mutex);
+    bool changed = false;
+    for (const auto& [fastHash, range] : ranges)
+    {
+        const auto found = fileCache.find(fastHash);
+        if (found == fileCache.end())
+        {
+            continue;
+        }
+        auto& field = kind == SkipKind::Intro ? found->second.intro : found->second.credits;
+        if (field != range)
+        {
+            field = range;
+            changed = true;
+        }
+    }
+    if (changed)
+    {
+        PersistFileCacheLocked();
+    }
+}
+
 void Library::SetChangeListener(ChangeListener::Handler handler) { m_changes.Set(std::move(handler)); }
 
 std::optional<FileRecord> Library::GetCachedFile(const std::string &fastHash) const

@@ -9,6 +9,7 @@ Nothing third-party is vendored in this repository; every dependency comes from 
 | Component | License |
 |---|---|
 | [FFmpeg](https://ffmpeg.org) (`ffmpeg`, `ffprobe`, bundled next to the executable) | LGPL 2.1 or later, as built here (no GPL-only or non-free components enabled). See <https://ffmpeg.org/legal.html>. |
+| [Chromaprint](https://acoustid.org/chromaprint) (in `mango-fingerprint`, bundled next to the executable) | MIT, with parts of FFmpeg's resampler under LGPL 2.1 or later; built with [KISS FFT](https://github.com/mborgerding/kissfft) (BSD 3-Clause) on Windows and Linux. `mango-fingerprint` is a separate program: Chromaprint isn't linked into Mango itself. Its vcpkg port is in `cmake/vcpkg-ports/chromaprint`. |
 | [glaze](https://github.com/stephenberry/glaze) | MIT |
 | [{fmt}](https://github.com/fmtlib/fmt) | MIT |
 | [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) | CC0 1.0 or Apache 2.0 |

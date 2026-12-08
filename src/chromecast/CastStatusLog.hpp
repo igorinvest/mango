@@ -6,7 +6,8 @@
 #include <string>
 #include <unordered_map>
 
-#include "Engine.hpp"
+#include "chromecast/CastDevice.hpp"
+#include "chromecast/CastPlaybackState.hpp"
 
 namespace mango
 {

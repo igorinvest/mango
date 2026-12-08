@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include "DeviceKind.hpp"
+
 // The device a stream plays on, for its folder (see StreamFolders) and its
 // log. Not part of StreamTarget: the target is what stream reuse compares,
 // and the device mustn't decide that.
@@ -13,7 +15,7 @@
 // browsing TV's IP, the peer's deviceId; empty for local and none.
 struct StreamDevice
 {
-    std::string kind = "none";
+    std::string kind = DeviceKind::None;
     std::string id;
     std::string name;
 

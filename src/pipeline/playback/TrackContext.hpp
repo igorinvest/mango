@@ -5,7 +5,7 @@
 #include "../library/FileRecord.hpp"
 #include "FolderTrackMemory.hpp"
 #include "PlaybackHistory.hpp"
-#include "TrackPreferences.hpp"
+#include "configuration/TrackPreferences.hpp"
 
 // Everything TrackSelector decides from besides the file and the request:
 // the user's preferences and what's remembered about the file and its

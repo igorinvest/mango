@@ -3,16 +3,10 @@
 #include <string>
 #include <vector>
 
+#include "CastCommandResult.hpp"
+
 namespace mango
 {
-
-enum class ChromecastCommandResult
-{
-    Success,          // command sent and a fresh MEDIA_STATUS confirmed it took effect
-    SentUnconfirmed,  // command sent, but no confirmation arrived within the timeout
-    NoActiveMedia,    // nothing is currently loaded on the device to control
-    Unreachable,      // couldn't connect to the device
-};
 
 // A subtitle track to declare in a LOAD's tracks list. contentUrl MUST
 // already point at a real, existing file — the Default Media Receiver
@@ -38,15 +32,15 @@ struct CastSubtitleTrackRef
 class ChromecastControl
 {
    public:
-    static ChromecastCommandResult Play(const std::string& ipAddress, int port, int timeoutMs = 3000);
-    static ChromecastCommandResult Pause(const std::string& ipAddress, int port, int timeoutMs = 3000);
+    static CastCommandResult Play(const std::string& ipAddress, int port, int timeoutMs = 3000);
+    static CastCommandResult Pause(const std::string& ipAddress, int port, int timeoutMs = 3000);
 
     // Stops the current media session (equivalent to a media-level "stop",
     // not closing the receiver app itself).
-    static ChromecastCommandResult Stop(const std::string& ipAddress, int port, int timeoutMs = 3000);
+    static CastCommandResult Stop(const std::string& ipAddress, int port, int timeoutMs = 3000);
 
     // Seeks to an absolute position, in seconds from the start of the media.
-    static ChromecastCommandResult Seek(
+    static CastCommandResult Seek(
         const std::string& ipAddress, int port, double positionSeconds, int timeoutMs = 3000);
 
     // Starts playing contentUrl fresh on the Default Media Receiver,
@@ -67,7 +61,7 @@ class ChromecastControl
     // LoadCastDevice for which position callers pass). A cold app launch
     // can take a few seconds, hence the
     // longer default timeout than the other commands.
-    static ChromecastCommandResult Load(const std::string& ipAddress, int port,
+    static CastCommandResult Load(const std::string& ipAddress, int port,
         const std::string& contentUrl, const std::string& contentType, const std::string& title,
         const std::vector<CastSubtitleTrackRef>& subtitleTracks, int activeSubtitleTrackIndex,
         const std::string& imageUrl, double startTimeSeconds = 0.0, int timeoutMs = 6000);
@@ -78,7 +72,7 @@ class ChromecastControl
     // must have been declared in that session's Load() call (pass -1 to
     // turn subtitles off). Requires active media, like Play/Pause/Stop/Seek,
     // so it can't be the first thing sent to a device — Load always is.
-    static ChromecastCommandResult SetActiveSubtitleTrack(
+    static CastCommandResult SetActiveSubtitleTrack(
         const std::string& ipAddress, int port, int subtitleTrackIndex, int timeoutMs = 3000);
 };
 

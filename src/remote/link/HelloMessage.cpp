@@ -2,6 +2,7 @@
 
 #include "../../configuration/EncodingPreset.hpp"
 #include "../../configuration/VideoTranscodeMode.hpp"
+#include "../../pipeline/stream/profiles/PlaylistType.hpp"
 #include "../../pipeline/stream/profiles/SupportedFormats.hpp"
 #include "../signaling/SignalingMessages.hpp"
 
@@ -33,7 +34,9 @@ InitiateTarget BuiltInTarget()
 
 InitiateAccepts BuiltInAccepts()
 {
-    return {.playlist = {"dash", "hls"},
+    return {.playlist = {std::string(PlaylistTypes::Key(PlaylistType::DASH)),
+                std::string(PlaylistTypes::Key(PlaylistType::HLS)),
+                std::string(PlaylistTypes::Key(PlaylistType::Progressive))},
         .preset = {EncodingPresetSetting::ToString(EncodingPresetId::HD720),
             EncodingPresetSetting::ToString(EncodingPresetId::FullHD1080),
             EncodingPresetSetting::ToString(EncodingPresetId::UHD4K)},

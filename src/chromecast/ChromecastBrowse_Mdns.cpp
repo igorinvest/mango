@@ -24,7 +24,7 @@
 #include <unordered_map>
 
 #include "../log/Log.hpp"
-#include "../server/NetworkUtils.hpp"
+#include "network/NetworkUtils.hpp"
 
 namespace mango
 {

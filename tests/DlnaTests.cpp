@@ -2,36 +2,36 @@
 // description, the joined MPEG-TS stream (Progressive), and control
 // against a fake renderer on 127.0.0.1.
 
+#include <httplib.h>
+
 #include <atomic>
 #include <filesystem>
-#include <mutex>
-#include <thread>
-
-#include <httplib.h>
-#include <pugixml.hpp>
 #include <fstream>
+#include <mutex>
+#include <pugixml.hpp>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "TestCheck.hpp"
-#include "dlna/DlnaControl.hpp"
-#include "dlna/DlnaDescription.hpp"
-#include "dlna/DlnaDeviceName.hpp"
 #include "dlna/DlnaDidl.hpp"
-#include "dlna/DlnaSoap.hpp"
 #include "dlna/DlnaProtocol.hpp"
+#include "dlna/DlnaSoap.hpp"
 #include "dlna/DlnaUrl.hpp"
 #include "dlna/SsdpMessage.hpp"
+#include "dlna/control/DlnaControl.hpp"
+#include "dlna/control/DlnaDescription.hpp"
+#include "dlna/control/DlnaDeviceName.hpp"
 #include "dlna/server/DlnaConnectionManager.hpp"
 #include "dlna/server/DlnaContentDirectory.hpp"
 #include "dlna/server/DlnaLibraryTree.hpp"
 #include "dlna/server/DlnaServerDescription.hpp"
 #include "dlna/server/DlnaServerIdentity.hpp"
+#include "dlna/server/ProgressiveStream.hpp"
 #include "dlna/server/SsdpAdvertiser.hpp"
 #include "file/DecimalText.hpp"
 #include "pipeline/stream/profiles/PlaylistType.hpp"
 #include "server/HlsSegmentList.hpp"
-#include "server/ProgressiveStream.hpp"
 
 namespace
 {

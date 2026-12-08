@@ -2,6 +2,7 @@
 # instead of LinuxPackage.cmake when MANGO_BUILD_LINUX_APP is ON.
 #
 #   /usr/lib/mango-desktop/mango-desktop    the app, with the engine inside
+#   /usr/lib/mango-desktop/mango-fingerprint  audio fingerprints (skipping intros)
 #   /usr/lib/mango-desktop/ffmpeg, ffprobe  when MANGO_BUNDLE_FFMPEG is ON
 #   /usr/lib/mango-desktop/libva*.so.2      the bundled ffmpeg's libva (VAAPI)
 #   /usr/bin/mango-desktop -> ../lib/mango-desktop/mango-desktop
@@ -22,6 +23,12 @@ set(MANGO_DESKTOP_LIB_DIR "lib/mango-desktop")
 set(MANGO_DESKTOP_PACKAGING "${PROJECT_SOURCE_DIR}/Mango Streaming Server Linux/packaging")
 
 install(TARGETS MangoDesktop RUNTIME DESTINATION ${MANGO_DESKTOP_LIB_DIR})
+
+# Fingerprints episodes' audio for skipping intros and credits; found next
+# to the app like the bundled ffmpeg (see ResolveBundledTool).
+if(MANGO_CONVERSION)
+    install(PROGRAMS "$<TARGET_FILE:MangoFingerprint>" DESTINATION ${MANGO_DESKTOP_LIB_DIR})
+endif()
 
 if(MANGO_BUNDLE_FFMPEG)
     install(PROGRAMS

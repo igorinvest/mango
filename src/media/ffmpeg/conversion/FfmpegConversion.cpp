@@ -2,50 +2,24 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
+#include <chrono>
 #include <fstream>
 #include <utility>
 
+#include "../../../platform/PipeReader.hpp"
+#include "../../../log/Log.hpp"
 #include "FFmpegArgumentFormatter.hpp"
 
 namespace
 {
-// Only the last progress block's "out_time=" is ever needed, and the file
-// grows by one block roughly every 0.5s, so only its end is read.
-constexpr std::size_t kProgressTailBytes = 4096;
-
 // ffmpeg's verbose log is long, but the error that ended a run is at its
 // end.
 constexpr std::size_t kLogTailBytes = 16384;
 
-// Parses ffmpeg's "HH:MM:SS.micro" timestamp into seconds.
-std::optional<double> ParseTimestamp(const std::string& value)
-{
-    const char* cursor = value.c_str();
-    char* end = nullptr;
-
-    const long hours = std::strtol(cursor, &end, 10);
-    if (end == cursor || *end != ':')
-    {
-        return std::nullopt;
-    }
-
-    cursor = end + 1;
-    const long minutes = std::strtol(cursor, &end, 10);
-    if (end == cursor || *end != ':')
-    {
-        return std::nullopt;
-    }
-
-    cursor = end + 1;
-    const double seconds = std::strtod(cursor, &end);
-    if (end == cursor)
-    {
-        return std::nullopt;
-    }
-
-    return static_cast<double>(hours) * 3600.0 + static_cast<double>(minutes) * 60.0 + seconds;
-}
+// A process's exit waits this long at most for the end of its progress
+// pipe, which normally comes right after it. Longer only when another
+// process inherited the pipe's write end (see ChildProcess_Windows.cpp).
+constexpr auto kProgressEndTimeout = std::chrono::seconds(2);
 
 struct LogPattern
 {
@@ -74,42 +48,56 @@ constexpr std::array kLogPatterns = {
 }  // namespace
 
 std::unique_ptr<FfmpegConversion> FfmpegConversion::Start(const FFmpegInstall& install,
-    const std::vector<std::string>& arguments,
-    const std::filesystem::path& outputFolder, ConversionExitCallback onExit)
+    const std::vector<std::string>& arguments, const std::filesystem::path& outputFolder,
+    ConversionProgressCallback onProgress, ConversionExitCallback onExit)
 {
     auto exitState = std::make_shared<ExitState>();
+    auto progress = std::make_shared<FfmpegProgressReader>(
+        outputFolder / FFmpegArgumentFormatter::kProgressFileName, std::move(onProgress));
 
-    auto process = FFmpegProcess::Start(install,
-        arguments,
-        [exitState, outputFolder, onExit = std::move(onExit)](bool completedSuccessfully)
-        {
-            if (!onExit)
-            {
-                return;
-            }
-            if (completedSuccessfully)
-            {
-                onExit({});
-                return;
-            }
-            onExit(std::unexpected(FailureReason(*exitState, outputFolder)));
-        },
-        outputFolder);
-
+    auto process = FFmpegProcess::Start(install, arguments,
+        ExitHandler(exitState, progress, outputFolder, std::move(onExit)), outputFolder, true);
     if (!process)
     {
         return nullptr;
     }
+    progress->Start(process->TakeStdoutPipe());
 
     auto conversion =
-        std::unique_ptr<FfmpegConversion>(new FfmpegConversion(outputFolder, std::move(exitState)));
+        std::unique_ptr<FfmpegConversion>(new FfmpegConversion(std::move(exitState), std::move(progress)));
     conversion->m_process = std::move(process);
     return conversion;
 }
 
+std::function<void(bool)> FfmpegConversion::ExitHandler(std::shared_ptr<ExitState> exitState,
+    std::shared_ptr<FfmpegProgressReader> progress, const std::filesystem::path& outputFolder,
+    ConversionExitCallback onExit)
+{
+    return [exitState = std::move(exitState), progress = std::move(progress), outputFolder,
+               onExit = std::move(onExit)](bool completedSuccessfully)
+    {
+        // The last progress first, then the end.
+        if (!progress->FinishReading(kProgressEndTimeout))
+        {
+            Log::Warning(LogCategory::Transcode,
+                "ffmpeg's progress pipe didn't end with it: another process holds it, progress stops here");
+        }
+        if (!onExit)
+        {
+            return;
+        }
+        if (completedSuccessfully)
+        {
+            onExit({});
+            return;
+        }
+        onExit(std::unexpected(FailureReason(*exitState, outputFolder)));
+    };
+}
+
 FfmpegConversion::FfmpegConversion(
-    std::filesystem::path outputFolder, std::shared_ptr<ExitState> exitState)
-    : m_outputFolder(std::move(outputFolder)), m_exitState(std::move(exitState))
+    std::shared_ptr<ExitState> exitState, std::shared_ptr<FfmpegProgressReader> progress)
+    : m_exitState(std::move(exitState)), m_progress(std::move(progress))
 {
 }
 
@@ -121,28 +109,7 @@ void FfmpegConversion::Stop()
 
 void FfmpegConversion::Wait() { m_process->Wait(); }
 
-std::optional<double> FfmpegConversion::ProgressSeconds() const
-{
-    return ParseLatestOutTime(
-        ReadTail(m_outputFolder / FFmpegArgumentFormatter::kProgressFileName, kProgressTailBytes));
-}
-
-std::optional<double> FfmpegConversion::ParseLatestOutTime(std::string_view progressTail)
-{
-    constexpr std::string_view key = "out_time=";
-    const auto keyPos = progressTail.rfind(key);
-    if (keyPos == std::string_view::npos)
-    {
-        return std::nullopt;
-    }
-
-    const auto valueStart = keyPos + key.size();
-    const auto lineEnd = progressTail.find('\n', valueStart);
-    const std::string value(progressTail.substr(valueStart,
-        (lineEnd == std::string_view::npos ? progressTail.size() : lineEnd) - valueStart));
-
-    return ParseTimestamp(value);
-}
+std::optional<double> FfmpegConversion::ProgressSeconds() const { return m_progress->LatestSeconds(); }
 
 ConversionError FfmpegConversion::ClassifyLog(std::string_view logTail)
 {

@@ -5,13 +5,13 @@
 #include <string>
 #include <vector>
 
-#include "../../../pipeline/library/FileRecord.hpp"
 #include "../../../pipeline/MediaInfo.hpp"
+#include "../../../pipeline/library/FileRecord.hpp"
 #include "../../../pipeline/stream/profiles/StreamProfile.hpp"
 #include "../../../pipeline/stream/target/StreamTargetSpecs.hpp"
 #include "../../MediaBackend.hpp"
-#include "../../StreamOutputLayout.hpp"
 #include "../encoders/EncoderDriver.hpp"
+#include "pipeline/stream/StreamOutputLayout.hpp"
 
 class FFmpegArgumentFormatter
 {
@@ -25,9 +25,9 @@ class FFmpegArgumentFormatter
     // StreamOutputLayout's two HLS names have to stay in step.
     static constexpr const char* kHlsMediaPlaylistName = StreamOutputLayout::kHlsMediaPlaylistName;
 
-    // Name of the file ffmpeg's "-progress" option is pointed at (see
-    // Format()), written into the output folder alongside the manifest/
-    // segments — FfmpegConversion::ProgressSeconds tails it.
+    // Name of the file in the output folder that FfmpegConversion copies
+    // ffmpeg's progress blocks into, for looking at a stream folder later.
+    // Nothing in Mango reads it.
     static constexpr const char* kProgressFileName = "progress.txt";
 
     // videoDriver runs the video conversion (ignored when video is copied).
@@ -70,9 +70,8 @@ class FFmpegArgumentFormatter
     [[nodiscard]] static std::vector<std::string> BuildInputOptions(
         const ConversionRequest& request, const EncoderDriver& videoDriver);
 
-    // -loglevel and -progress (into outputFolder).
-    [[nodiscard]] static std::vector<std::string> BuildLoggingOptions(
-        const std::filesystem::path& outputFolder);
+    // -loglevel and -progress (to stdout).
+    [[nodiscard]] static std::vector<std::string> BuildLoggingOptions();
 
     // Every -i (the video, then external files) followed by each selected
     // track's -map and codec options.

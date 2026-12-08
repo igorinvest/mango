@@ -1,12 +1,17 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
-#include "../../Engine.hpp"
 #include "../../pipeline/stream/target/StreamTarget.hpp"
+#include "pipeline/TrackRequest.hpp"
+#include "pipeline/library/LibraryEntry.hpp"
+#include "pipeline/stream/StreamInitiation.hpp"
+#include "pipeline/stream/TranscodeStatus.hpp"
+#include "pipeline/stream/target/StreamDevice.hpp"
 
 namespace mango::remote
 {
@@ -57,8 +62,13 @@ class RemoteHost
     virtual std::string CurrentStreamFastHash(const std::string& peerId) = 0;
 
     // How far peerId's conversion has got (see
-    // Engine::GetTranscodeStatusJson).
+    // Engine::GetTranscodeStatus).
     virtual TranscodeStatus CurrentTranscode(const std::string& peerId) = 0;
+
+    // Called on any thread each time CurrentTranscode(peerId) may have
+    // changed. Must only note it. Pass an empty function to stop: once that
+    // returns, the old one is never called again.
+    virtual void SetTranscodeListener(std::function<void(const std::string& peerId)> listener) = 0;
     virtual std::string Title(const std::string& fastHash) = 0;
 
     virtual void PlaybackStarted(const std::string& fastHash, double startSeconds) = 0;

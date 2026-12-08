@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <format>
 
+#include "../../common/Lookup.hpp"
 #include "../../log/Log.hpp"
 #include "../library/Library.hpp"
 #include "PlaybackHistory.hpp"
@@ -10,29 +11,12 @@
 namespace
 {
 
-PlayerEndReason FromIdleReason(const std::string& idleReason)
-{
-    if (idleReason == "FINISHED")
-    {
-        return PlayerEndReason::Ended;
-    }
-    if (idleReason == "CANCELLED")
-    {
-        return PlayerEndReason::Cancelled;
-    }
-    if (idleReason == "INTERRUPTED")
-    {
-        return PlayerEndReason::Interrupted;
-    }
-    if (idleReason == "ERROR")
-    {
-        return PlayerEndReason::Error;
-    }
-
-    // IDLE without a reason: the session is still there but says nothing —
-    // most often it's about to go away.
-    return PlayerEndReason::SessionGone;
-}
+// A local player's endReason.
+constexpr NameTable<PlayerEndReason, 3> kLocalEndReasons{{
+    {"Ended", PlayerEndReason::Ended},
+    {"Error", PlayerEndReason::Error},
+    {"Stopped", PlayerEndReason::Cancelled},
+}};
 
 // The furthest of what the player says now and what was last reported: a
 // receiver that went IDLE often reports 0, or nothing at all.
@@ -102,12 +86,12 @@ PlaybackEndKind PlaybackEndDetector::Classify(const std::string& fastHash, const
 void PlaybackEndDetector::LogVerdict(
     const std::string& fastHash, const PlayerEnd& end, PlaybackEndKind kind, const std::string& inputs) const
 {
-    const auto line = std::format("{} {} reason={} {}", ToString(kind), fastHash, ::ToString(end.reason), inputs);
+    const auto line = std::format("{} {} reason={} {}", kind, fastHash, ::ToString(end.reason), inputs);
     Log::Debug(LogCategory::PlaybackEnd, "{}", line);
 
     // The same status keeps giving the same verdict poll after poll: only
     // the first non-Playing one (per file, kind and reason) is worth Info.
-    const auto key = std::format("{}|{}|{}", fastHash, ToString(kind), ::ToString(end.reason));
+    const auto key = std::format("{}|{}|{}", fastHash, kind, ::ToString(end.reason));
     std::lock_guard lock(m_mutex);
     if (kind == PlaybackEndKind::Playing)
     {
@@ -161,50 +145,10 @@ bool PlaybackEndDetector::IsInEndWindow(double positionSeconds, double durationS
     return positionSeconds >= durationSeconds - window;
 }
 
-PlayerEnd PlaybackEndDetector::FromCastStatus(const std::string& state, const std::string& idleReason,
-    std::optional<bool> isFromThisServer, double currentTimeSeconds)
-{
-    if (state == "Playing" || state == "Paused" || state == "Buffering")
-    {
-        // A MEDIA_STATUS without its media object (sent around a seek)
-        // can't tell whose content this is.
-        if (!isFromThisServer)
-        {
-            return {PlayerEndReason::Unknown, std::nullopt};
-        }
-        return {*isFromThisServer ? PlayerEndReason::StillPlaying : PlayerEndReason::OtherContent,
-            currentTimeSeconds};
-    }
-
-    // An IDLE media session reports idleReason; with no media session at
-    // all (the app is still up — "Active" — or gone — "Idle") it's empty.
-    if (state == "Idle" || state == "Active")
-    {
-        if (idleReason.empty())
-        {
-            return {PlayerEndReason::SessionGone, std::nullopt};
-        }
-        return {FromIdleReason(idleReason), currentTimeSeconds > 0 ? std::optional(currentTimeSeconds) : std::nullopt};
-    }
-
-    return {PlayerEndReason::Unknown, std::nullopt};
-}
-
 PlayerEnd PlaybackEndDetector::FromLocalEnd(const std::string& endReason, double positionSeconds)
 {
-    if (endReason == "Ended")
-    {
-        return {PlayerEndReason::Ended, positionSeconds};
-    }
-    if (endReason == "Error")
-    {
-        return {PlayerEndReason::Error, positionSeconds};
-    }
-    if (endReason == "Stopped")
-    {
-        return {PlayerEndReason::Cancelled, positionSeconds};
-    }
-    return {PlayerEndReason::Unknown, std::nullopt};
+    const auto reason = Lookup(kLocalEndReasons, endReason);
+    return reason ? PlayerEnd{*reason, positionSeconds} : PlayerEnd{PlayerEndReason::Unknown, std::nullopt};
 }
 
 void PlaybackEndDetector::NotifyStoppedByUser(const std::string& fastHash)
@@ -223,16 +167,4 @@ bool PlaybackEndDetector::IsStoppedByUser(const std::string& fastHash) const
 {
     std::lock_guard lock(m_mutex);
     return m_stoppedByUser.contains(fastHash);
-}
-
-std::string PlaybackEndDetector::ToString(PlaybackEndKind kind)
-{
-    switch (kind)
-    {
-        case PlaybackEndKind::Playing: return "Playing";
-        case PlaybackEndKind::Finished: return "Finished";
-        case PlaybackEndKind::Stopped: return "Stopped";
-        case PlaybackEndKind::Unknown: break;
-    }
-    return "Unknown";
 }

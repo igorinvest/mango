@@ -1,5 +1,6 @@
 #include "PushSender.hpp"
 
+#include "../../common/ErrorCode.hpp"
 #include "../../log/Log.hpp"
 #include "../signaling/SignalingMessages.hpp"
 
@@ -39,21 +40,21 @@ CastRequestResult PushSender::Request(const std::string& peerId, const std::stri
     m_thread.Post([this, alive = std::weak_ptr(m_lifetime), peerId, request, promise]() mutable {
         if (!alive.lock())
         {
-            promise->set_value(Failed("peerLinkLost"));
+            promise->set_value(Failed(ErrorCode::PeerLinkLost));
             return;
         }
         request.requestId = m_nextId++;
         m_pending.emplace(request.requestId, Pending{peerId, promise});
         if (!m_callbacks.send(peerId, signaling::Write(request)))
         {
-            Fail(request.requestId, "peerOffline");
+            Fail(request.requestId, ErrorCode::PeerOffline);
         }
     });
 
     if (future.wait_for(kRequestTimeout) != std::future_status::ready)
     {
         Log::Warning(LogCategory::Remote, "push to {}: no answer in {} s", peerId.substr(0, 8), kRequestTimeout.count());
-        return Failed("peerTimeout");
+        return Failed(ErrorCode::PeerTimeout);
     }
     return future.get();
 }
@@ -93,7 +94,7 @@ void PushSender::OnLinkDown(const std::string& peerId)
     }
     for (const auto requestId : requestIds)
     {
-        Fail(requestId, "peerLinkLost");
+        Fail(requestId, ErrorCode::PeerLinkLost);
     }
 }
 
@@ -101,7 +102,7 @@ void PushSender::FailAll()
 {
     for (auto& [requestId, pending] : std::exchange(m_pending, {}))
     {
-        pending.result->set_value(Failed("peerLinkLost"));
+        pending.result->set_value(Failed(ErrorCode::PeerLinkLost));
     }
 }
 

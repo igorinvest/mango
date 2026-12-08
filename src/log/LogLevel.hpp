@@ -26,6 +26,7 @@ inline constexpr std::string_view Library = "Library";
 inline constexpr std::string_view Subtitles = "Subtitles";
 inline constexpr std::string_view PlaybackEnd = "PlaybackEnd";
 inline constexpr std::string_view History = "History";
+inline constexpr std::string_view Skip = "Skip";
 inline constexpr std::string_view Settings = "Settings";
 inline constexpr std::string_view Remote = "Remote";
 inline constexpr std::string_view App = "App";

@@ -5,6 +5,7 @@
 // D-Bus API, where it runs, is a later step.
 
 #include <arpa/inet.h>
+#include <mdns.h>
 #include <netinet/in.h>
 #include <sys/select.h>
 #include <unistd.h>
@@ -17,12 +18,10 @@
 #include <thread>
 #include <vector>
 
-#include <mdns.h>
-
 #include "../../log/Log.hpp"
-#include "../../server/NetworkUtils.hpp"
 #include "LocalAnnouncer.hpp"
 #include "LocalBrowser.hpp"
+#include "network/NetworkUtils.hpp"
 
 namespace mango::remote
 {

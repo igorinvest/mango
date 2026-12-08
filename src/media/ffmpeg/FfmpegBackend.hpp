@@ -30,6 +30,8 @@ class FfmpegBackend final : public MediaBackend
     bool ExtractCover(const FileRecord& file, const CoverSource& source,
         const std::filesystem::path& output) override;
 
+    [[nodiscard]] bool DecodeAudio(const AudioDecodeRequest& request) override;
+
     void StartProbe() override;
     void StopProbe() override;
     [[nodiscard]] std::vector<std::string> DescribeTools() override;
@@ -75,6 +77,8 @@ class FfmpegBackend final : public MediaBackend
 
     [[nodiscard]] static std::vector<std::string> CoverArguments(
         const FileRecord& file, const CoverSource& source, const std::filesystem::path& output);
+
+    [[nodiscard]] static std::vector<std::string> AudioDecodeArguments(const AudioDecodeRequest& request);
 
     // Runs the primary install's ffmpeg; nullptr without one.
     [[nodiscard]] static std::unique_ptr<MediaJob> StartPrimary(

@@ -18,7 +18,7 @@ namespace mango
 class ReceiverRegistry
 {
    public:
-    explicit ReceiverRegistry(Engine& engine);
+    ReceiverRegistry(CastCommands& cast, RemoteStreaming& remote);
 
     ReceiverRegistry(const ReceiverRegistry&) = delete;
     ReceiverRegistry& operator=(const ReceiverRegistry&) = delete;

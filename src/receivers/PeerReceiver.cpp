@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "common/ErrorCode.hpp"
+#include "pipeline/stream/target/DeviceKind.hpp"
 #include "remote/RemoteCore.hpp"
 #include "remote/RemoteStreaming.hpp"
 
@@ -11,9 +13,41 @@ namespace mango
 namespace
 {
 
-constexpr std::string_view kKind = "peer";
+constexpr std::string_view kKind = DeviceKind::Peer;
 constexpr std::string_view kPrefix = "peer:";
 constexpr std::size_t kPeerIdLength = 64;
+
+// A peer's castStatus state as a TV's.
+CastPlaybackState StateOf(remote::PushState state)
+{
+    switch (state)
+    {
+        case remote::PushState::Playing: return CastPlaybackState::Playing;
+        case remote::PushState::Paused: return CastPlaybackState::Paused;
+        case remote::PushState::Loading:
+        case remote::PushState::Buffering: return CastPlaybackState::Buffering;
+        case remote::PushState::Idle:
+        case remote::PushState::Ended:
+        case remote::PushState::Error: break;
+    }
+    return CastPlaybackState::Idle;
+}
+
+// Why a peer's playback ended, as a TV's idleReason.
+IdleReason IdleReasonOf(remote::PushState state)
+{
+    switch (state)
+    {
+        case remote::PushState::Ended: return IdleReason::Finished;
+        case remote::PushState::Error: return IdleReason::Error;
+        case remote::PushState::Idle:
+        case remote::PushState::Loading:
+        case remote::PushState::Playing:
+        case remote::PushState::Paused:
+        case remote::PushState::Buffering: break;
+    }
+    return IdleReason::Cancelled;
+}
 
 // castStatus as the end detector reads a TV's.
 CastPlaybackStatus FromCastStatus(const remote::CastStatusMessage& message)
@@ -25,23 +59,10 @@ CastPlaybackStatus FromCastStatus(const remote::CastStatusMessage& message)
     status.isFromThisServer = true;
     status.hasMediaInfo = true;
     status.fastHash = message.fastHash;
-    const auto& state = message.state;
-    if (state == "playing")
+    status.state = StateOf(message.state);
+    if (status.state == CastPlaybackState::Idle)
     {
-        status.state = "Playing";
-    }
-    else if (state == "paused")
-    {
-        status.state = "Paused";
-    }
-    else if (state == "buffering" || state == "loading")
-    {
-        status.state = "Buffering";
-    }
-    else
-    {
-        status.state = "Idle";
-        status.idleReason = state == "ended" ? "FINISHED" : (state == "error" ? "ERROR" : "CANCELLED");
+        status.idleReason = IdleReasonOf(message.state);
     }
     return status;
 }
@@ -52,7 +73,7 @@ ReceiverDevice ToDevice(const remote::PeerTarget& target)
     return ReceiverDevice{
         .receiverId = std::string(kPrefix) + target.peerId + ":" + target.target.id,
         .kind = std::string(kKind),
-        .name = target.target.kind == "local" ? target.peerName : target.target.name + " · " + target.peerName,
+        .name = target.target.kind == DeviceKind::Local ? target.peerName : target.target.name + " · " + target.peerName,
         .ipAddress = {},
         .port = 0,
         .start = ReceiverStart::AskPeer,
@@ -63,7 +84,7 @@ ReceiverDevice ToDevice(const remote::PeerTarget& target)
 
 }  // namespace
 
-PeerReceiver::PeerReceiver(Engine& engine) : m_engine(engine) {}
+PeerReceiver::PeerReceiver(RemoteStreaming& remote) : m_remote(remote) {}
 
 std::string_view PeerReceiver::Kind() const { return kKind; }
 
@@ -84,7 +105,7 @@ std::optional<std::string> PeerReceiver::PeerIdOf(const std::string& receiverId)
     return id ? std::optional(id->peerId) : std::nullopt;
 }
 
-remote::RemoteCore& PeerReceiver::Remote() { return m_engine.GetRemote().Core(); }
+remote::RemoteCore& PeerReceiver::Remote() { return m_remote.Core(); }
 
 bool PeerReceiver::IsUp(const std::string& peerId)
 {
@@ -108,11 +129,11 @@ std::string PeerReceiver::AskToPlay(
     const auto id = Parse(device.receiverId);
     if (!id)
     {
-        return "targetGone";
+        return ErrorCode::TargetGone;
     }
     Remote().Targets().ClearStatus(id->peerId, id->targetId);
     const auto result = Remote().Push().Request(id->peerId, id->targetId, fastHash, startSeconds, tracks);
-    return result.success ? std::string() : (result.error.empty() ? "unknown" : result.error);
+    return result.success ? std::string() : (result.error.empty() ? ErrorCode::Unknown : result.error);
 }
 
 CastPlaybackStatus PeerReceiver::QueryStatus(const ReceiverDevice& device)
@@ -122,45 +143,45 @@ CastPlaybackStatus PeerReceiver::QueryStatus(const ReceiverDevice& device)
     if (!message)
     {
         CastPlaybackStatus none;
-        none.state = "Idle";
+        none.state = CastPlaybackState::Idle;
         none.hasMediaInfo = false;
         return none;
     }
     return FromCastStatus(*message);
 }
 
-std::string PeerReceiver::Control(const ReceiverDevice& device, const std::string& action, double seconds)
+CastCommandResult PeerReceiver::Control(const ReceiverDevice& device, const std::string& action, double seconds)
 {
     const auto id = Parse(device.receiverId);
     if (!id || !IsUp(id->peerId))
     {
-        return "Unreachable";
+        return CastCommandResult::Unreachable;
     }
     Remote().Push().Control(id->peerId, id->targetId, action, seconds);
-    return "Success";
+    return CastCommandResult::Success;
 }
 
-std::string PeerReceiver::Play(const ReceiverDevice& device) { return Control(device, "play"); }
+CastCommandResult PeerReceiver::Play(const ReceiverDevice& device) { return Control(device, "play"); }
 
-std::string PeerReceiver::Pause(const ReceiverDevice& device) { return Control(device, "pause"); }
+CastCommandResult PeerReceiver::Pause(const ReceiverDevice& device) { return Control(device, "pause"); }
 
-std::string PeerReceiver::Stop(const ReceiverDevice& device) { return Control(device, "stop"); }
+CastCommandResult PeerReceiver::Stop(const ReceiverDevice& device) { return Control(device, "stop"); }
 
-std::string PeerReceiver::Seek(const ReceiverDevice& device, double positionSeconds)
+CastCommandResult PeerReceiver::Seek(const ReceiverDevice& device, double positionSeconds)
 {
     return Control(device, "seek", positionSeconds);
 }
 
-std::string PeerReceiver::SetSubtitleTrack(const ReceiverDevice& device, const std::string& fastHash, int index)
+CastCommandResult PeerReceiver::SetSubtitleTrack(const ReceiverDevice& device, const std::string& fastHash, int index)
 {
     (void)fastHash;
     const auto id = Parse(device.receiverId);
     if (!id || !IsUp(id->peerId))
     {
-        return "Unreachable";
+        return CastCommandResult::Unreachable;
     }
     Remote().Push().SetSubtitle(id->peerId, id->targetId, index);
-    return "Success";
+    return CastCommandResult::Success;
 }
 
 }  // namespace mango

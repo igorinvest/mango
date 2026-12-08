@@ -3,13 +3,15 @@
 #include <algorithm>
 #include <format>
 
-#include "dlna/DlnaDeviceName.hpp"
-#include "dlna/DlnaDiscovery.hpp"
+#include "common/Lookup.hpp"
 #include "dlna/DlnaUrl.hpp"
+#include "dlna/control/DlnaDeviceName.hpp"
+#include "dlna/control/DlnaDiscovery.hpp"
 #include "log/Log.hpp"
+#include "network/NetworkUtils.hpp"
 #include "pipeline/StreamId.hpp"
 #include "pipeline/stream/StreamManager.hpp"
-#include "server/NetworkUtils.hpp"
+#include "pipeline/stream/target/DeviceKind.hpp"
 
 namespace mango
 {
@@ -17,7 +19,7 @@ namespace mango
 namespace
 {
 
-constexpr std::string_view kKind = "dlna";
+constexpr std::string_view kKind = DeviceKind::Dlna;
 constexpr std::string_view kStreamMarker = "/stream/";
 
 std::string Key(const DlnaDevice& device) { return std::string(kKind) + ":" + device.udn; }
@@ -36,15 +38,15 @@ ReceiverDevice ToDevice(const DlnaDevice& device)
     };
 }
 
-std::string ToString(DlnaCommandResult result)
+CastCommandResult ToResult(DlnaCommandResult result)
 {
     switch (result)
     {
-        case DlnaCommandResult::Success: return "Success";
-        case DlnaCommandResult::Refused: return "NoActiveMedia";
+        case DlnaCommandResult::Success: return CastCommandResult::Success;
+        case DlnaCommandResult::Refused: return CastCommandResult::NoActiveMedia;
         case DlnaCommandResult::Unreachable: break;
     }
-    return "Unreachable";
+    return CastCommandResult::Unreachable;
 }
 
 // The app's stream behind url, when this server handed it out. Another
@@ -78,15 +80,18 @@ std::string WithStart(const std::string& url, double startSeconds)
 // The TV's URL without ?start=.
 std::string WithoutQuery(const std::string& url) { return url.substr(0, url.find('?')); }
 
-std::string StateOf(const std::string& transportState)
+constexpr NameTable<CastPlaybackState, 4> kTransportStates{{
+    {"", CastPlaybackState::Unreachable},
+    {"PLAYING", CastPlaybackState::Playing},
+    {"PAUSED_PLAYBACK", CastPlaybackState::Paused},
+    {"TRANSITIONING", CastPlaybackState::Buffering},
+}};
+
+CastPlaybackState StateOf(const std::string& transportState)
 {
-    if (transportState.empty()) return "Unreachable";
-    if (transportState == "PLAYING") return "Playing";
-    if (transportState == "PAUSED_PLAYBACK") return "Paused";
-    if (transportState == "TRANSITIONING") return "Buffering";
     // STOPPED and NO_MEDIA_PRESENT: a stop or the end alike. The end
     // detector tells them apart by the last position.
-    return "Idle";
+    return Lookup(kTransportStates, transportState).value_or(CastPlaybackState::Idle);
 }
 
 }  // namespace
@@ -133,7 +138,7 @@ CastPlaybackStatus DlnaReceiver::QueryStatus(const ReceiverDevice& device)
     if (!dlna)
     {
         CastPlaybackStatus unreachable;
-        unreachable.state = "Unreachable";
+        unreachable.state = CastPlaybackState::Unreachable;
         return unreachable;
     }
     return ToStatus(DlnaControl::QueryStatus(*dlna), LoadedOn(device));
@@ -178,42 +183,42 @@ CastPlaybackStatus DlnaReceiver::ToStatus(const DlnaTransportStatus& transport, 
     return status;
 }
 
-std::string DlnaReceiver::Play(const ReceiverDevice& device)
+CastCommandResult DlnaReceiver::Play(const ReceiverDevice& device)
 {
     const auto dlna = Find(device);
-    return dlna ? ToString(DlnaControl::Play(*dlna)) : "Unreachable";
+    return dlna ? ToResult(DlnaControl::Play(*dlna)) : CastCommandResult::Unreachable;
 }
 
-std::string DlnaReceiver::Pause(const ReceiverDevice& device)
+CastCommandResult DlnaReceiver::Pause(const ReceiverDevice& device)
 {
     const auto dlna = Find(device);
-    return dlna ? ToString(DlnaControl::Pause(*dlna)) : "Unreachable";
+    return dlna ? ToResult(DlnaControl::Pause(*dlna)) : CastCommandResult::Unreachable;
 }
 
-std::string DlnaReceiver::Stop(const ReceiverDevice& device)
+CastCommandResult DlnaReceiver::Stop(const ReceiverDevice& device)
 {
     const auto dlna = Find(device);
-    return dlna ? ToString(DlnaControl::Stop(*dlna)) : "Unreachable";
+    return dlna ? ToResult(DlnaControl::Stop(*dlna)) : CastCommandResult::Unreachable;
 }
 
 // Reloads the stream at the position: the route starts at the segment that
 // contains it. Works on every TV, with a short black screen.
-std::string DlnaReceiver::Seek(const ReceiverDevice& device, double positionSeconds)
+CastCommandResult DlnaReceiver::Seek(const ReceiverDevice& device, double positionSeconds)
 {
     const auto loaded = LoadedOn(device);
     if (!loaded)
     {
-        return "NoActiveMedia";
+        return CastCommandResult::NoActiveMedia;
     }
     return LoadAt(device, loaded->media, positionSeconds);
 }
 
-std::string DlnaReceiver::SetSubtitleTrack(const ReceiverDevice&, const std::string&, int)
+CastCommandResult DlnaReceiver::SetSubtitleTrack(const ReceiverDevice&, const std::string&, int)
 {
-    return "TrackNotAvailable";
+    return CastCommandResult::TrackNotAvailable;
 }
 
-std::string DlnaReceiver::Load(const ReceiverDevice& device, const ReceiverLoadRequest& request)
+CastCommandResult DlnaReceiver::Load(const ReceiverDevice& device, const ReceiverLoadRequest& request)
 {
     const auto stream = StreamOf(request.contentUrl);
     DlnaMedia media{
@@ -225,12 +230,12 @@ std::string DlnaReceiver::Load(const ReceiverDevice& device, const ReceiverLoadR
     return LoadAt(device, std::move(media), request.startTimeSeconds);
 }
 
-std::string DlnaReceiver::LoadAt(const ReceiverDevice& device, DlnaMedia media, double startSeconds)
+CastCommandResult DlnaReceiver::LoadAt(const ReceiverDevice& device, DlnaMedia media, double startSeconds)
 {
     const auto dlna = Find(device);
     if (!dlna)
     {
-        return "Unreachable";
+        return CastCommandResult::Unreachable;
     }
 
     {
@@ -240,9 +245,9 @@ std::string DlnaReceiver::LoadAt(const ReceiverDevice& device, DlnaMedia media, 
 
     auto request = media;
     request.url = WithStart(media.url, startSeconds);
-    const auto result = DlnaControl::Load(*dlna, request);
-    Log::Info(LogCategory::Cast, "DLNA load on {} at {:.1f} s: {}", dlna->name, startSeconds, ToString(result));
-    return ToString(result);
+    const auto result = ToResult(DlnaControl::Load(*dlna, request));
+    Log::Info(LogCategory::Cast, "DLNA load on {} at {:.1f} s: {}", dlna->name, startSeconds, result);
+    return result;
 }
 
 }  // namespace mango
