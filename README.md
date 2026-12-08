@@ -4,9 +4,6 @@ A lightweight app for macOS, Windows and Linux that plays the videos on your com
 Pick a file, and Mango casts it to a Chromecast, AirPlay device or DLNA TV, converting it on
 the fly only when the TV can't play it as-is.
 
-**Nothing to install on the TV.** Mango plays through the player your TV already has, so
-there's no TV app to install, sign in to or keep updated.
-
 <img width="512" height="336" alt="Windows screenshot" src="https://github.com/user-attachments/assets/29a60d9f-9390-4df5-9b1e-6f8127dfc4ca" />
 <img width="1165" height="788" alt="MacOS screenshot" src="https://github.com/user-attachments/assets/1bd44631-1d3d-45ea-9f5a-e07f40215bf7" />
 

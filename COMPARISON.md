@@ -47,6 +47,7 @@ What you get from this:
 | Account needed | No | No | Yes (Plex account) | Local users on your server |
 | Docker needed | No | No | Optional | Common |
 | Cast to Chromecast | Yes, DASH to the built-in player | Yes, one converted file | Yes, through the Plex receiver app | Yes, through the Jellyfin receiver app |
+| Cast to DLNA TVs | Yes, play to the TV or browse Mango from the TV | No | Browse the server from the TV | Through the DLNA plugin |
 | Cast to AirPlay | Yes (macOS) | No | Yes (from Apple devices) | Limited |
 | Media library | Your folders | No | Yes, with posters and info | Yes, with posters and info |
 | Converts only what the TV can't play | Yes | Yes | Yes | Yes |
