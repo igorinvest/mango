@@ -42,7 +42,7 @@ mango> play 3
 - `help` lists every command.
 - `play 3 sub=2` picks subtitle track 2. `info 3` lists a video's tracks.
 - `stream <movie>` starts a stream and prints its URL, so you can open it in a player instead of a TV.
-- `settings` and `set` change the transcoding quality, the transcoding mode, the listen mode, debug logging, `set chromecasts off` and `set dlnatvs off`, which stop looking for Chromecasts or DLNA TVs to play on, and `set dlna on`, which lets TVs browse this library in their own media app (see [DLNA TVs](README.md#dlna-tvs)).
+- `settings` and `set` change the transcoding quality, the transcoding mode, the listen mode, debug logging, `set chromecasts off` and `set dlnatvs off`, which stop looking for Chromecasts or DLNA TVs to play on, and `set dlna on`, which lets TVs browse this library in their own media app (see [DLNA TVs](GUIDE.md#dlna-tvs)).
 - `languages` sets your preferred audio and subtitle languages.
 - `quit` exits. While the service runs, it only closes the prompt (see below).
 

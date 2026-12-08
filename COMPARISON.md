@@ -101,4 +101,5 @@ same folders. Mango only reads your files; it never moves or changes them.
 ## Learn more
 
 - [README](README.md): what Mango does and how to use it
+- [User guide](GUIDE.md): how each feature works, the settings, and the limits
 - [LINUX.md](LINUX.md): Mango on Linux, including running it as a service

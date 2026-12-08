@@ -1,7 +1,7 @@
 # Mango configuration files
 
 Mango keeps its configuration in JSON files that you can edit by hand. Most of it is also in the
-app's **Settings** (see [Transcoding settings](README.md#transcoding-settings) in the README); this
+app's **Settings** (see [Transcoding settings](GUIDE.md#transcoding-settings) in the user guide); this
 page is for finer control and for what's only in the files.
 
 `stream-profiles.json` and `encoding-defaults.json` are read every time a video starts, so edits
