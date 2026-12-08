@@ -50,38 +50,18 @@ Mango's built-in video player isn't a special mode. To the engine, it's one more
 
 One playback path covers every screen. A feature written for one device works on all of them.
 
-## Secure because there's less to attack
+## Security
 
-The same design is what keeps Mango safe. Each part exposes only what its one job needs, and control has exactly one way in.
+Each part exposes only what its job needs:
 
-**The HTTP server only serves media.**
+- The HTTP server serves only media: stream files, covers and the Cast preflight. There's no web
+  interface and no control API.
+- The apps and the console call the engine in their own process. Another Mango controls it only
+  over a paired, authenticated and encrypted link.
+- Pairing is device to device, with a key per device and no accounts. The signaling service only
+  introduces two Mangos; video goes directly between them.
 
-- Its routes are the stream files, a cover image and the CORS preflight the Cast player needs. That's all.
-- There's no web dashboard and no control API, so there's no login page to guess. There's also no cross-site scripting, no cross-site request forgery, and no way to read your library over HTTP.
-- **Stream URLs can't be guessed.** Every stream gets a 128-bit random ID from the operating system's secure random source. Only the current stream answers, and when it stops its URLs stop working.
-- **The port is closed most of the time.** It opens when something starts streaming, only on your LAN address (never a VPN or tunnel), and closes when playback ends.
-- Every request is checked against DNS rebinding and path traversal. Bodies are capped at 4 KB, and errors go back without internal details.
-
-**Control never comes over HTTP.**
-
-- The apps and the console call the engine directly, in their own process.
-- Another Mango controls it only over an authenticated, encrypted link.
-- One way in means one authorization system to get right.
-
-**Pairing is device to device. No account, no cloud login.**
-
-- Every Mango has its own Ed25519 key. The private half is kept in the system's secret store (Keychain on macOS, Credential Manager on Windows).
-- An invite is short-lived and works once. The QR code carries the inviter's device ID, and both sides prove they know the invite secret over both public keys. So the service that introduces them can't put itself in the middle.
-- Every connection offer is signed, bound to its sender, recipient and session, and checked before use. Messages from devices that aren't paired are ignored.
-- The Mango with the library decides what a paired device may do. Playing on someone else's player is off until they allow it, per device, and any pairing can be revoked.
-
-**Your video never passes through our servers.** The signaling service only introduces two Mangos to each other. The video goes directly between them over encrypted WebRTC, with no relay in between. Public STUN servers tell each Mango its own internet address, and see nothing else.
-
-**And you don't have to trust our servers at all.** The signaling server is open source too: a small Node.js service in `signal/`, next to the engine. Run it yourself and point Mango at it with `remoteSignalingUrl` in settings.json (see [CONFIGURATION.md](CONFIGURATION.md)). Your Mangos then find each other through your server, not ours.
-
-**Off by default.** Remote streaming does nothing until you turn it on. Without it, Mango makes no connection outside your home network. It never opens ports on your router, needs no certificates and sends no telemetry.
-
-**A bug in one part stays in that part.** The HTTP server has no route to playback control or to the pairing keys. Between Mangos, only stream and cover requests are forwarded, and everything else is refused. Another Mango browsing your library never sees where your files live on disk.
+The details are in [SECURITY.md](SECURITY.md).
 
 ## One engine, every app
 

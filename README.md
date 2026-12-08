@@ -122,8 +122,13 @@ The [user guide](GUIDE.md) has the details:
 - [Transcoding settings](GUIDE.md#transcoding-settings) and
   [limitations](GUIDE.md#limitations)
 
-Also: [CONFIGURATION.md](CONFIGURATION.md) for the settings files, [LINUX.md](LINUX.md) for
-running Mango with no window on Linux, and [DEVELOPERS.md](DEVELOPERS.md) for building from source.
+Also:
+
+- [CONFIGURATION.md](CONFIGURATION.md): the settings files
+- [LINUX.md](LINUX.md): running Mango with no window on Linux
+- [ARCHITECTURE.md](ARCHITECTURE.md): how Mango is built
+- [SECURITY.md](SECURITY.md): what Mango exposes on your network and what leaves your computer
+- [DEVELOPERS.md](DEVELOPERS.md): building from source
 
 ## License
 
