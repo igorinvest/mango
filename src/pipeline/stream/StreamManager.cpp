@@ -687,6 +687,25 @@ void StreamManager::StopAllStreams()
     }
 }
 
+void StreamManager::StopUnfinishedStreams()
+{
+    std::vector<StreamOwner> unfinished;
+    {
+        std::lock_guard lock(m_mutex);
+        for (const auto& [key, stream] : m_streams)
+        {
+            if (!stream.info.completed)
+            {
+                unfinished.push_back(stream.info.owner);
+            }
+        }
+    }
+    for (const auto& owner : unfinished)
+    {
+        StopStream(owner);
+    }
+}
+
 void StreamManager::StopOtherStreams(const StreamOwner& owner)
 {
     std::vector<StreamOwner> others;

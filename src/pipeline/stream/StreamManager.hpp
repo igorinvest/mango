@@ -96,8 +96,13 @@ class StreamManager
     // StopUnusedStreams' rule, with the cutoff passed in (tests).
     void StopStreamsUnusedSince(std::chrono::system_clock::time_point cutoff);
 
-    // Quitting.
+    // Every stream (tests).
     void StopAllStreams();
+
+    // Quitting: every stream whose conversion didn't finish, as its partial
+    // files can never be completed. Finished streams stay, and come back at
+    // the next launch (see LoadState).
+    void StopUnfinishedStreams();
 
     // Every stream but owner's: "one video at a time" (see
     // OneStreamSetting).

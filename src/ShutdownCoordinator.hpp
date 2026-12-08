@@ -11,9 +11,10 @@ class ShutdownCoordinator
    public:
     ShutdownCoordinator() = delete;
 
-    // Cancels any running library folder scan, then terminates the active
-    // ffmpeg conversion (if any), blocking until both are gone, cleans up
-    // the conversion's partial stream folder, and writes any playback
+    // Cancels any running library folder scan, then terminates every
+    // unfinished ffmpeg conversion, blocking until both are gone, cleans up
+    // those conversions' partial stream folders (finished streams stay, for
+    // the next launch), and writes any playback
     // position not yet on disk (see PlaybackHistory::Flush). Safe to call from any
     // thread, including a signal-delivery queue.
     static void StopActiveStream();

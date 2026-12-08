@@ -13,7 +13,7 @@ void ShutdownCoordinator::StopActiveStream()
     Log::Flush();
 
     Library::GetInstance().StopScanning();
-    StreamManager::GetInstance().StopAllStreams();
+    StreamManager::GetInstance().StopUnfinishedStreams();
     // Waited for: the clean-up thread stops with the process.
     StreamManager::GetInstance().CleanUpFolders();
     PlaybackHistory::GetInstance().Flush();

@@ -43,7 +43,8 @@ works with them in two ways. DLNA support is basic: a TV either plays the stream
 - **Browse Mango from the TV:** turn on **Settings → General → Share library with TVs (DLNA)**
   (`set dlna on` in the Linux console). Mango then shows up in the TV's own media app as
   **Mango on &lt;your computer&gt;**, with your folders and videos, and you pick what to play on the
-  TV. It's off by default; while it's on, the server stays reachable on your network.
+  TV. It's off by default; while it's on, any device on your local network can browse and play
+  your library.
 
 **Limits:**
 
@@ -217,11 +218,14 @@ app), Mango keeps its configuration in JSON files you can edit by hand: see
   over DLNA has its own video, playing at the same time as yours: none of them stops the others.
   Each conversion adds CPU or GPU load. Settings → General → **One video at a time** brings back
   a single video for everyone: starting one stops every other.
-- **Converted videos take disk space.** The converted video is written to disk while it plays (in
-  the logs folder, in a folder for each TV) and kept while it's the latest one of the app, a
+- **Converted videos take disk space.** The converted video is written to disk while it plays, in
+  the `streams` folder, one folder per TV, next to that stream's log (Settings → Advanced →
+  **Open Logs Folder** opens it). It's kept while it's the latest one of the app, a
   paired Mango or a browsing TV, so replaying it starts right away. It's deleted, keeping its logs, once
-  that one starts another video, after a week nobody watched it, and when Mango quits. A long
-  conversion can take several gigabytes.
+  that one starts another video, or after a week nobody watched it. Quitting keeps a finished
+  video, so a TV still playing it can continue after Mango restarts. An unfinished one is
+  deleted. A long conversion
+  can take several gigabytes.
 - **Same network.** Chromecast and DLNA TVs are found only on the computer's own network: not
   from a guest network, another VLAN or subnet, or a Wi-Fi with client isolation. To play from
   elsewhere, use [Remote streaming](#remote-streaming).

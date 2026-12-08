@@ -1,15 +1,17 @@
 # Security
 
-What Mango opens on your network, what leaves your computer, what a paired device can do, and
-what Mango doesn't protect against. How the code is organized is in
-[ARCHITECTURE.md](ARCHITECTURE.md).
+What Mango opens on your local network, what leaves your computer, and what a paired device can
+do. How the code is organized is in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+"Local network" here means the devices connected to the same router or Wi-Fi as your computer,
+including any guests on that Wi-Fi. Nothing Mango opens can be reached from the internet.
 
 ## Reporting a vulnerability
 
 Don't open a public issue. Report it privately with **Report a vulnerability** on the
 repository's **Security** tab.
 
-## What listens on your network
+## What listens on your local network
 
 | What | Port | On by default | When it's open | Setting |
 |---|---|---|---|---|
@@ -21,13 +23,17 @@ repository's **Security** tab.
 
 All of these are reachable only from your local network.
 
-Mango never opens ports on your router (no UPnP port mapping) and isn't meant to be reached from
-the internet. The HTTP server binds to your LAN address only, not to VPN or tunnel interfaces.
+Mango never opens ports on your router (no UPnP port mapping), so by default nothing it opens can
+be reached from the internet. The HTTP server binds to your LAN address only, not to VPN or tunnel
+interfaces. If you forward a port to Mango on your router yourself, anyone on the internet can
+reach that port with no password. Don't do that: use [remote streaming](GUIDE.md#remote-streaming)
+to watch from another place.
 
 ## The HTTP server
 
 TVs fetch video from Mango over plain HTTP. Chromecasts, AirPlay devices and DLNA TVs can't log in
-or use TLS with a home server, so these requests have no authentication.
+or use TLS with a home server, so these requests have no authentication and aren't encrypted. A
+device on your local network that can see the traffic can watch a stream while it plays.
 
 What limits the exposure:
 
@@ -49,7 +55,7 @@ What limits the exposure:
 **Settings → General → Share library with TVs (DLNA)** is off by default. While it's on:
 
 - Mango announces itself on the local network, and the HTTP port stays open.
-- **Any device on the network can list your library and play any video in it.** DLNA has no
+- **Any device on your local network can list your library and play any video in it.** DLNA has no
   way to log in, so Mango can't tell your TV from another device.
 - Only the videos in your library are listed: folder names, file names and covers. Nothing else
   on your disk is.
@@ -123,24 +129,20 @@ With **Everywhere**:
 With remote streaming on, Mango announces itself over mDNS (`_mango._tcp`, with its device ID)
 and keeps the local signaling port open on every network the computer joins, including public
 Wi-Fi. Other devices there can see that a Mango is present, but they can't pair without the code
-being confirmed on your screen, or connect without a paired key.
+being confirmed on your screen, or connect without a paired key. **Share library with TVs (DLNA)**
+works the same way: while it's on, it's on for every network.
+
+A setting to run these only on networks you've marked as trusted is planned, but not available
+yet. Until then, turn them off before joining a network you don't trust.
 
 ## Your files and data
 
 - Mango only reads your video files. It never moves, renames or changes them.
-- Converted video is written to the logs folder while it plays. It's deleted when it's replaced
-  by another video, after a week unwatched, or when Mango quits.
+- Converted video is written to the `streams` folder in Mango's data folder while it plays, one
+  folder per TV, next to that stream's log. The video is deleted when another video on that TV replaces it, or
+  after a week nobody watched it. The log stays. Quitting keeps a finished video, so a TV still
+  playing it can continue after Mango restarts. An unfinished one is deleted when Mango quits, or
+  the next time it starts.
 - Settings, the library and logs stay on your computer. Logs include file names and paths, so
   check them before attaching one to a public bug report.
 - There's no telemetry, no analytics and no update check.
-
-## What Mango doesn't protect against
-
-- **Other devices on your network.** Video goes over plain HTTP. A device that can see your
-  network traffic can watch a stream, or fetch it while it plays. With DLNA sharing on, any
-  device on the network can play your library.
-- **The internet.** Exposing the HTTP port through port forwarding isn't supported.
-- **Your own computer.** Anyone with access to your user account can read Mango's settings,
-  library and pairing key.
-- **The bundled ffmpeg.** Mango reads every video with ffmpeg. A video crafted to exploit an
-  ffmpeg bug would affect Mango too.

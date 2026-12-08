@@ -203,6 +203,27 @@ void CleanUpClearsOnlyTheNewStreamsDevice()
         "another device's folder is untouched");
 }
 
+// Quitting stops only what's still converting: a finished stream is kept
+// for the next launch.
+void QuittingKeepsFinishedStreams()
+{
+    Fixture f;
+    const auto finished = f.Start(StreamOwner::App(), "h1", kLivingRoom);
+    const auto finishedFolder = f.manager.FindStream(finished)->folder;
+    std::ofstream(finishedFolder / "chunk-1.m4s") << "x";
+    f.backend->lastConversion->Finish({});
+    const auto converting = f.Start(kPeerOwner, "h2", kPeer);
+    const auto convertingFolder = f.manager.FindStream(converting)->folder;
+    std::ofstream(convertingFolder / "chunk-1.m4s") << "x";
+
+    f.manager.StopUnfinishedStreams();
+    f.manager.CleanUpFolders();
+    Check(f.manager.FindStream(finished) && fs::exists(finishedFolder / "chunk-1.m4s"),
+        "a finished stream and its files stay");
+    Check(!f.manager.FindStream(converting) && OnlyLogsIn(convertingFolder),
+        "a stream still converting stops, keeping only its logs");
+}
+
 // "One video at a time": a start stops every other owner's stream.
 void OtherStreamsStop()
 {
@@ -392,6 +413,7 @@ std::vector<TestCase> StreamManagerTestCases()
         {"streams: lines go to their stream's log", LinesGoToTheirStreamsLog},
         {"streams: stopping deletes nothing until the clean-up", StoppingDeletesNothing},
         {"streams: the clean-up clears only the new stream's device", CleanUpClearsOnlyTheNewStreamsDevice},
+        {"streams: quitting keeps finished streams", QuittingKeepsFinishedStreams},
         {"progress: the throttle holds changes for a second", ThrottleHoldsChangesForASecond},
         {"progress: the throttle sends key moments at once", ThrottleSendsKeyMomentsAtOnce},
         {"progress: reports reach the listeners", ProgressReachesListeners},
