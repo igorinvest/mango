@@ -1,11 +1,11 @@
 # Mango on Linux
 
-On Linux, Mango comes as a desktop app, like on macOS and Windows (see the [README](README.md#linux)), and as `mango`, a command with no window. This page is about `mango`. It runs in two ways, as the same program:
+On Linux, Mango comes as a desktop app, like on macOS and Windows (see the [README](README.md#linux)), and as `mango`, a command with no window. This page is about `mango`.
+
+`mango` streams your videos to Chromecast and DLNA TVs on the same network, and gives you stream URLs for VLC or any other player. The same program runs in two ways:
 
 - **As a background service**: systemd runs Mango with no prompt, so it keeps serving after you log out.
 - **In a terminal** (over SSH, too): `mango` shows a `mango>` prompt where you type commands to add videos, pick a TV and play. While the service runs, the terminal connects to it and the commands run there.
-
- It streams your videos to Chromecast and DLNA TVs on the same network, and gives you stream URLs for VLC or any other player.
 
 It needs Ubuntu 24.04 or later, or Debian 13 or later, on x64.
 
@@ -42,7 +42,9 @@ mango> play 3
 - `help` lists every command.
 - `play 3 sub=2` picks subtitle track 2. `info 3` lists a video's tracks.
 - `stream <movie>` starts a stream and prints its URL, so you can open it in a player instead of a TV.
-- `settings` and `set` change the transcoding quality, the transcoding mode, the listen mode, debug logging, `set chromecasts off` and `set dlnatvs off`, which stop looking for Chromecasts or DLNA TVs to play on, and `set dlna on`, which lets TVs browse this library in their own media app (see [DLNA TVs](GUIDE.md#dlna-tvs)).
+- `settings` shows the settings, and `set` changes them: the transcoding quality and mode, the listen mode and debug logging. Also:
+  - `set chromecasts off` and `set dlnatvs off` stop looking for Chromecasts or DLNA TVs to play on.
+  - `set dlna on` lets TVs browse this library in their own media app (see [DLNA TVs](GUIDE.md#dlna-tvs)).
 - `languages` sets your preferred audio and subtitle languages.
 - `quit` exits. While the service runs, it only closes the prompt (see below).
 
@@ -85,14 +87,14 @@ Remote streaming lets two Mangos use each other's libraries, on the same network
 
 Mangos find each other through a signaling server. It only introduces the two devices. The videos go directly from one Mango to the other, and pairing and every connection are checked end to end, so the server can't read or change them.
 
-- **Release packages** (the install script or the `.deb`) already know the server. Nothing to set.
+- **Release packages** (the install script or the `.deb`) have the server built in. You don't need to set anything.
 - **Builds from source** don't, so remote streaming stays off and `pair` says "No signaling service is set". Set the server in `~/.local/share/Mango/settings.json`, inside the existing `{ … }`:
 
   ```json
   "remoteSignalingUrl": "wss://signal.example.com/v1"
   ```
 
-  Then restart Mango (`systemctl --user restart mango` while the service runs, otherwise quit and start `mango` again). Mango reads the setting only when it starts. No rebuild is needed. To run your own server, see `signal/` and DEVELOPERS.md.
+  Then restart Mango (`systemctl --user restart mango` while the service runs, otherwise quit and start `mango` again). Mango reads the setting only when it starts. No rebuild is needed. To run your own server, see [SIGNALING.md](SIGNALING.md).
 
 `remote` shows whether the server is reached: `signaling: ready` means it is. `connecting` that doesn't turn into `ready` means Mango can't reach it (see Troubleshooting).
 
@@ -158,6 +160,7 @@ Without a GPU, Mango converts with the CPU, which needs the system ffmpeg: `sudo
 - **Chromecast discovery** uses mDNS (UDP port 5353).
 - **DLNA** uses SSDP (UDP port 1900): to find DLNA TVs, and, with `set dlna on`, for TVs to find Mango.
 - **Streaming** uses an HTTP server on port 8080, or on the next free port if 8080 is taken. Typing `server` at the `mango>` prompt shows the address. By default the port is open only while something streams; `set listen always` keeps it open, and so does `set dlna on`.
+- **Pairing and connecting on the same network** (remote streaming on) uses port 8180, or the next free port up to 8189 (`remoteLocalPort` in settings.json).
 
 If you use a firewall, allow these from your local network. With ufw, for example:
 
@@ -165,7 +168,10 @@ If you use a firewall, allow these from your local network. With ufw, for exampl
 sudo ufw allow from 192.168.1.0/24 to any port 5353 proto udp
 sudo ufw allow from 192.168.1.0/24 to any port 1900 proto udp
 sudo ufw allow from 192.168.1.0/24 to any port 8080:8090 proto tcp
+sudo ufw allow from 192.168.1.0/24 to any port 8180:8189 proto tcp
 ```
+
+What each port exposes, and when, is in [SECURITY.md](SECURITY.md).
 
 ## WSL
 

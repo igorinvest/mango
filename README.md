@@ -128,6 +128,7 @@ Also:
 - [LINUX.md](LINUX.md): running Mango with no window on Linux
 - [ARCHITECTURE.md](ARCHITECTURE.md): how Mango is built
 - [SECURITY.md](SECURITY.md): what Mango exposes on your network and what leaves your computer
+- [SIGNALING.md](SIGNALING.md): the service that connects Mangos over the internet, and running your own
 - [DEVELOPERS.md](DEVELOPERS.md): building from source
 
 ## License

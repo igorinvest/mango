@@ -11,12 +11,15 @@ repository's **Security** tab.
 
 ## What listens on your network
 
-| What | Port | When it's open | Who can reach it |
-|---|---|---|---|
-| HTTP server for video | TCP 8080, or the next free port | While something streams. Always, if **Listen only while streaming** is off or **Share library with TVs (DLNA)** is on | Any device on your local network |
-| Chromecast discovery | UDP 5353 (mDNS) | While Mango looks for Chromecasts | Local network |
-| DLNA discovery | UDP 1900 (SSDP) | While Mango looks for DLNA TVs, or shares its library with them | Local network |
-| Local signaling for remote streaming | TCP 8180, or the next free port | While remote streaming is **Local network only** or **Everywhere** | Local network |
+| What | Port | On by default | When it's open | Setting |
+|---|---|---|---|---|
+| HTTP server for video | TCP 8080, or the next free port | Yes | Only while something streams. All the time if **Listen only while streaming** is off or **Share library with TVs (DLNA)** is on | Settings → General → **Listen only while streaming** |
+| Chromecast discovery | UDP 5353 (mDNS) | Yes | All the time while Mango runs | Settings → General → Look for devices → **Chromecast** |
+| DLNA TV discovery | UDP 1900 (SSDP) | Yes | All the time while Mango runs | Settings → General → Look for devices → **DLNA TVs** |
+| DLNA library sharing | UDP 1900 (SSDP), plus the HTTP port | No | All the time while it's on | Settings → General → **Share library with TVs (DLNA)** |
+| Remote streaming on the local network | TCP 8180, or the next free port, plus mDNS | No | All the time while remote streaming is **Local network only** or **Everywhere** | Settings → **Remote** |
+
+All of these are reachable only from your local network.
 
 Mango never opens ports on your router (no UPnP port mapping) and isn't meant to be reached from
 the internet. The HTTP server binds to your LAN address only, not to VPN or tunnel interfaces.
@@ -110,9 +113,8 @@ With **Everywhere**:
 
 - **The signaling service** (`wss://`, outgoing) sees each connected device's ID and IP address,
   invite hashes, and the signed connection offers, which include the devices' network addresses.
-  It doesn't see your library or any video, and it doesn't store anything. The server code is in
-  `signal/`. You can run your own and set `remoteSignalingUrl` in
-  [settings.json](CONFIGURATION.md).
+  It doesn't see your library or any video, and it doesn't store anything. How it works, and how
+  to run your own, is in [SIGNALING.md](SIGNALING.md).
 - **Public STUN servers** (`stun.cloudflare.com`, `stun.l.google.com`) see your public IP
   address. They tell each Mango its internet address and see nothing else.
 
