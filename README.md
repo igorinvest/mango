@@ -4,6 +4,9 @@ A lightweight app for macOS, Windows and Linux that plays the videos on your com
 Pick a file, and Mango casts it to a Chromecast, AirPlay device or DLNA TV, converting it on
 the fly only when the TV can't play it as-is.
 
+**Nothing to install on the TV.** Mango plays through the player your TV already has, so
+there's no TV app to install, sign in to or keep updated.
+
 <img width="512" height="336" alt="Windows screenshot" src="https://github.com/user-attachments/assets/29a60d9f-9390-4df5-9b1e-6f8127dfc4ca" />
 <img width="1165" height="788" alt="MacOS screenshot" src="https://github.com/user-attachments/assets/1bd44631-1d3d-45ea-9f5a-e07f40215bf7" />
 
@@ -31,18 +34,19 @@ In all three, the TV is on the same network as the Mango it plays through.
 
 A lightweight alternative to Plex and Jellyfin, for when you just want to watch a movie on your TV:
 
+- **No TV app.** Chromecasts play Mango's stream in their own built-in player, and AirPlay
+  and DLNA TVs in theirs. Nothing to install on the TV, on any of them.
 - **Zero setup.** No server, no Docker, no account. Pick a file and play it, or add a folder
   to build a library.
 - **Private.** No sign-up, no telemetry. Your library stays on your computer, and only pairing
   over the internet, which is off until you turn it on, uses an outside service.
-- **Native.** A small native app that starts instantly. Chromecasts play it in their own
-  built-in player.
+- **Native.** A small native app that starts instantly.
 - **Converts only when needed**, using your computer's hardware encoder when there is one.
 - **Audio and subtitle tracks** built into the file or next to it, picked by your preferred
   language and switchable mid-stream.
 - **Folders play as playlists**, so a season plays through on its own.
 - **Works without a Chromecast:** most smart TVs speak DLNA.
-- **No TV needed:** the macOS and Windows apps have a built-in player.
+- **Or watch on the computer:** the macOS and Windows apps have a built-in player.
 
 Mango doesn't try to be a full media server: no metadata libraries, user accounts or streaming
 to browsers and phones. For a comparison, see [COMPARISON.md](COMPARISON.md).
