@@ -10,26 +10,6 @@ there's no TV app to install, sign in to or keep updated.
 <img width="512" height="336" alt="Windows screenshot" src="https://github.com/user-attachments/assets/29a60d9f-9390-4df5-9b1e-6f8127dfc4ca" />
 <img width="1165" height="788" alt="MacOS screenshot" src="https://github.com/user-attachments/assets/1bd44631-1d3d-45ea-9f5a-e07f40215bf7" />
 
-## Three ways to stream
-
-- **Local streaming:** your computer plays its own videos on a TV on its network. Nothing to
-  set up.
-- **Pairing on your network:** two Mangos on the same network pair with a code, and each plays
-  the other's library on its own TV. Nothing goes through the internet.
-- **Pairing over the internet:** the same, between Mangos on different networks: your home
-  computer and a laptop at a holiday house, for example.
-
-|                    | Local streaming      | Pairing on your network   | Pairing over the internet |
-| ------------------ | -------------------- | ------------------------- | ------------------------- |
-| **Videos from**    | This computer        | A Mango on your network   | A Mango anywhere          |
-| **Setup**          | None                 | Pair once, with a code    | Pair once, with a link    |
-| **Pairing service** | Not used            | Not used                  | Introduces the two Mangos |
-| **Video travels**  | Over your network    | Over your network         | Over the internet, directly between the Mangos, encrypted |
-| **Converts video** | This computer        | The Mango with the video  | The Mango with the video  |
-| **Turned on in**   | Always on            | Settings → Remote → **Local network only** | Settings → Remote → **Everywhere** |
-
-In all three, the TV is on the same network as the Mango it plays through.
-
 ## Why Mango?
 
 A lightweight alternative to Plex and Jellyfin, for when you just want to watch a movie on your TV:
@@ -49,7 +29,27 @@ A lightweight alternative to Plex and Jellyfin, for when you just want to watch 
 - **Or watch on the computer:** the macOS and Windows apps have a built-in player.
 
 Mango doesn't try to be a full media server: no metadata libraries, user accounts or streaming
-to browsers and phones. For a comparison, see [COMPARISON.md](COMPARISON.md).
+to browsers and phones. [COMPARISON.md](COMPARISON.md) compares Mango with VLC, Plex and Jellyfin.
+
+## Three ways to stream
+
+- **Local streaming:** your computer plays its own videos on a TV on its network. Nothing to
+  set up.
+- **Pairing on your network:** two Mangos on the same network pair with a code, and each plays
+  the other's library on its own TV. Nothing goes through the internet.
+- **Pairing over the internet:** the same, between Mangos on different networks: your home
+  computer and a laptop at a holiday house, for example.
+
+|                    | Local streaming      | Pairing on your network   | Pairing over the internet |
+| ------------------ | -------------------- | ------------------------- | ------------------------- |
+| **Videos from**    | This computer        | A Mango on your network   | A Mango anywhere          |
+| **Setup**          | None                 | Pair once, with a code    | Pair once, with a link    |
+| **Pairing service** | Not used            | Not used                  | Introduces the two Mangos |
+| **Video travels**  | Over your network    | Over your network         | Over the internet, directly between the Mangos, encrypted |
+| **Converts video** | This computer        | The Mango with the video  | The Mango with the video  |
+| **Turned on in**   | Always on            | Settings → Remote → **Local network only** | Settings → Remote → **Everywhere** |
+
+In all three, the TV is on the same network as the Mango it plays through.
 
 ## Download
 

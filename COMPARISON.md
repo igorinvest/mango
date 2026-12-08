@@ -1,11 +1,14 @@
 # Mango compared with VLC, Plex and Jellyfin
 
-**Your movies on your TV in one click. No server, no account, no setup.**
+**Your movies on your TV in one click. No server, no account, no setup, no TV app.**
 
 Until now you had two choices. A video player like VLC is easy, but casting is an afterthought.
 A media server like Plex or Jellyfin casts well, but you have to set it up, sign in, and keep it
 running. Mango gives you the best of both, and nothing to look after.
 
+- **Nothing to install on the TV.** Mango plays through the player your TV already has:
+  Chromecast's built-in player, AirPlay or the TV's own DLNA player. Plex and Jellyfin play
+  through their own app on the TV.
 - **As easy as a video player.** Install the app, pick a file, and it's on your TV. No Docker,
   no config files, no sign-up.
 - **As capable as a media server.** A library of your folders, conversion only when your TV
