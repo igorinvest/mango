@@ -35,7 +35,7 @@ the bar shows **Up next** with a **Next** button to skip ahead by hand.
 ## DLNA TVs
 
 Many TVs without Chromecast or AirPlay (Samsung, LG, Sony, Panasonic and others) have DLNA. Mango
-works with them in two ways, kept deliberately simple: a TV either plays the stream or it doesn't.
+works with them in two ways. DLNA support is basic: a TV either plays the stream or it doesn't.
 
 - **Play to a DLNA TV:** DLNA TVs show up in the sidebar next to the Chromecasts, labeled
   **DLNA**. Pick one and click **Play**, like with a Chromecast. Play, pause, seek, stop and
@@ -113,7 +113,7 @@ marked offline.
 - If both networks block direct connections (some mobile and carrier-grade NAT networks do),
   pairing over the internet fails with "Can't connect".
 - On Linux, remote streaming also works from the `mango` command and the service: see
-  [LINUX.md](LINUX.md#remote-streaming). A Linux machine running the service is a handy
+  [LINUX.md](LINUX.md#remote-streaming). A Linux machine running the service can be an
   always-on source.
 
 ## Supported formats
@@ -177,7 +177,7 @@ track wins.
 The sidebar's transcode mode covers most cases:
 
 - **Automatic** copies the video as-is when your TV can play it, and converts it otherwise.
-- **Force Decode** always converts the video, for maximum compatibility.
+- **Force Decode** always converts the video. Use it when a TV won't play a copied file.
 - **Force Copy** never converts the video. It's the fastest option, but only works if your TV
   supports the file's format.
 
@@ -219,7 +219,7 @@ app), Mango keeps its configuration in JSON files you can edit by hand: see
   a single video for everyone: starting one stops every other.
 - **Converted videos take disk space.** The converted video is written to disk while it plays (in
   the logs folder, in a folder for each TV) and kept while it's the latest one of the app, a
-  paired Mango or a browsing TV, so replaying it is instant. It's deleted, keeping its logs, once
+  paired Mango or a browsing TV, so replaying it starts right away. It's deleted, keeping its logs, once
   that one starts another video, after a week nobody watched it, and when Mango quits. A long
   conversion can take several gigabytes.
 - **Same network.** Chromecast and DLNA TVs are found only on the computer's own network: not

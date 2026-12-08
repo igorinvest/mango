@@ -1,42 +1,36 @@
 # Mango compared with VLC, Plex and Jellyfin
 
-**Your movies on your TV in one click. No server, no account, no setup, no TV app.**
+Mango is a desktop app that plays your video files on a TV: a Chromecast, an AirPlay device
+(macOS) or a DLNA TV. There's no server to set up, no account, and nothing to install on the TV.
 
-Until now you had two choices. A video player like VLC is easy, but casting is an afterthought.
-A media server like Plex or Jellyfin casts well, but you have to set it up, sign in, and keep it
-running. Mango gives you the best of both, and nothing to look after.
+How it differs from the others:
 
-- **Nothing to install on the TV.** Mango plays through the player your TV already has:
-  Chromecast's built-in player, AirPlay or the TV's own DLNA player. Plex and Jellyfin play
-  through their own app on the TV.
-- **As easy as a video player.** Install the app, pick a file, and it's on your TV. No Docker,
-  no config files, no sign-up.
-- **As capable as a media server.** A library of your folders, conversion only when your TV
-  needs it, audio and subtitles in your language, whole seasons that play on their own, and
-  your library on a TV in another home.
-- **Nothing to maintain.** A native app for macOS, Windows and Linux that just runs. No containers,
-  no ports to open, no users to manage.
+- **Nothing to install on the TV.** Mango uses the player the TV already has: Chromecast's
+  built-in player, AirPlay or the TV's DLNA player. Plex and Jellyfin play through their own
+  app on the TV.
+- **No setup.** Install the app and pick a file. No Docker, config files or sign-up.
+- **Library features.** Mango keeps a library of your folders, converts only what the TV can't
+  play, picks audio and subtitles in your language, plays a season episode by episode, and can
+  play your library on a TV in another home.
+- **Native app** for macOS, Windows and Linux. No containers, ports to open or users to manage.
 
-## Plays the way Chromecast was built to play
+## Supports Chromecast natively
 
-Most apps make Chromecast play their way. Mango plays Chromecast's way.
+Chromecast has a built-in player for **DASH**, a streaming format that sends video in short
+pieces, with audio and subtitles as separate streams. Mango streams DASH straight to that player.
+VLC converts the video into one file and sends that instead. Plex and Jellyfin open their own
+receiver apps on the TV.
 
-Chromecast has a built-in player made for **DASH**, a streaming format that sends video in short
-pieces, with audio and subtitles as separate streams. Mango streams in DASH, straight into that
-built-in player. The others don't: VLC sends one converted file, and Plex and Jellyfin load their
-own receiver apps on your TV.
+This means:
 
-What you get from this:
+- **The standard Cast player.** The TV shows Google's own player, not a third-party app.
+- **Fast seeking.** The video comes in short pieces, so a jump starts playing quickly.
+- **Track switching.** Video, audio and subtitles are separate streams, so you can change the
+  audio language or subtitles in the middle of a movie.
+- **Less conversion.** Mango copies what the TV can play and converts only the rest, so the
+  picture keeps its quality and the computer does less work.
 
-- **The TV's own player.** Your TV shows the standard Cast player, not a third-party app.
-- **Fast seeking.** The video is split into short pieces, so jumping to any point starts
-  quickly.
-- **Real track switching.** Video, audio and subtitles are separate streams, so changing the
-  audio language or subtitles mid-movie works like it should.
-- **Less conversion.** Mango copies what the TV can play and only converts what it can't, so
-  picture quality stays high and the computer stays cool.
-
-(On macOS, Mango streams to AirPlay in HLS, the format Apple devices speak natively.)
+(On macOS, Mango streams to AirPlay in HLS, the format Apple devices use.)
 
 ## Feature table
 
@@ -62,45 +56,45 @@ Plex and Jellyfin change often. Check their own sites for the latest plans and f
 
 ## Mango vs VLC
 
-VLC is great for playing files on your computer, and it can cast too. But casting in VLC is an
-extra: it converts the whole file into one stream, and you open files one by one.
+VLC is a good player for files on your computer, and it can also cast. When it casts, it
+converts the whole file into one stream, and you open files one at a time.
 
-Mango is made for casting. It keeps a library of your folders, finds the subtitle and audio
-files next to each video, picks your languages, plays a season through on its own, remembers
-where you stopped, and can play your library on a TV in another place. It's still as simple as
-VLC: install it and press Play.
+Mango is built for casting. It keeps a library of your folders, finds the subtitle and audio
+files next to each video, picks your languages, plays a season in order, remembers where you
+stopped, and can play your library on a TV in another place. Setup is the same as VLC: install
+it and press Play.
 
 ## Mango vs Plex
 
-Plex casts well, but it's a whole platform: a server, a Plex account you sign in to even at
+Plex casts well, but it's a larger system: a server, a Plex account you sign in to even at
 home, and a paid plan to watch away from home.
 
-Mango gives you the casting part without the rest. At home, nothing leaves your network: no
-account, no sign-in, no usage data sent anywhere. Watching on a TV in another place is free:
-pair two Mangos with a QR code and you're done. Mango's signaling server only introduces the two
-devices. The video goes directly between them, encrypted end to end, so the server can't see
-or change it. And the TV plays Mango's streams in its own built-in player, not a separate app.
+Mango only does the casting part. At home, nothing leaves your network: no account, no sign-in,
+no usage data. Watching on a TV in another place is free: pair two Mangos with a QR code.
+Mango's signaling server only connects the two devices. The video goes directly between them,
+encrypted end to end, so the server can't see or change it. The TV plays Mango's streams in its
+built-in player, not a separate app.
 
 ## Mango vs Jellyfin
 
-Jellyfin is free and open source, but you have to run it yourself: install the server, often in
-Docker, create users, and set up port forwarding, a reverse proxy or a VPN to watch away from
-home. Then keep it all updated.
+Jellyfin is free and open source, but you run it yourself: you install the server (often in
+Docker), create users, and set up port forwarding, a reverse proxy or a VPN to watch away from
+home, then keep it all updated.
 
-Mango is a native app with zero setup. Remote streaming works without touching your router.
+Mango is a desktop app with no setup. Remote streaming works without changing your router
+settings.
 
 ## What Mango doesn't do
 
-Mango does one job: getting your video files onto your TV. It doesn't try to be a full media
-center, so it has:
+Mango plays your video files on a TV. It isn't a full media center, so it has:
 
 - no posters, descriptions or trailers;
 - no user profiles;
 - no playback in a web browser, and no phone apps yet;
 - no Docker image.
 
-If you need those, Plex or Jellyfin are a better fit, and you can run them next to Mango on the
-same folders. Mango only reads your files; it never moves or changes them.
+If you need those, use Plex or Jellyfin. You can run them next to Mango on the same folders:
+Mango only reads your files and never moves or changes them.
 
 ## Learn more
 

@@ -1,32 +1,30 @@
 # Mango Streaming Server
 
-A lightweight app for macOS, Windows and Linux that plays the videos on your computer on your TV.
-Pick a file, and Mango casts it to a Chromecast, AirPlay device or DLNA TV, converting it on
-the fly only when the TV can't play it as-is.
+An app for macOS, Windows and Linux that plays the videos on your computer on your TV. Pick a
+file, and Mango casts it to a Chromecast, AirPlay device or DLNA TV. It converts the video while
+it plays, and only when the TV can't play it as-is.
 
 <img width="512" height="336" alt="Windows screenshot" src="https://github.com/user-attachments/assets/29a60d9f-9390-4df5-9b1e-6f8127dfc4ca" />
 <img width="1165" height="788" alt="MacOS screenshot" src="https://github.com/user-attachments/assets/1bd44631-1d3d-45ea-9f5a-e07f40215bf7" />
 
-## Why Mango?
+## Features
 
-A lightweight alternative to Plex and Jellyfin, for when you just want to watch a movie on your TV:
-
-- **No TV app.** Chromecasts play Mango's stream in their own built-in player, and AirPlay
-  and DLNA TVs in theirs. Nothing to install on the TV, on any of them.
-- **Zero setup.** No server, no Docker, no account. Pick a file and play it, or add a folder
+- **No TV app.** Chromecasts, AirPlay devices and DLNA TVs play Mango's stream in their own
+  built-in player. Nothing is installed on the TV.
+- **No setup.** No server, no Docker, no account. Pick a file and play it, or add a folder
   to build a library.
 - **Private.** No sign-up, no telemetry. Your library stays on your computer, and only pairing
   over the internet, which is off until you turn it on, uses an outside service.
-- **Native.** A small native app that starts instantly.
+- **Native app** on each platform.
 - **Converts only when needed**, using your computer's hardware encoder when there is one.
 - **Audio and subtitle tracks** built into the file or next to it, picked by your preferred
   language and switchable mid-stream.
 - **Folders play as playlists**, so a season plays through on its own.
-- **Works without a Chromecast:** most smart TVs speak DLNA.
+- **DLNA TVs** work too, for TVs without Chromecast or AirPlay.
 - **Or watch on the computer:** the macOS and Windows apps have a built-in player.
 
-Mango doesn't try to be a full media server: no metadata libraries, user accounts or streaming
-to browsers and phones. [COMPARISON.md](COMPARISON.md) compares Mango with VLC, Plex and Jellyfin.
+Mango isn't a full media server: it has no posters or descriptions, no user accounts, and no
+playback in browsers or on phones. [COMPARISON.md](COMPARISON.md) compares Mango with VLC, Plex and Jellyfin.
 
 ## Three ways to stream
 
@@ -51,16 +49,15 @@ In all three, the TV is on the same network as the Mango it plays through.
 ## Download
 
 Get Mango for Windows from the
-[Microsoft Store](https://apps.microsoft.com/detail/9NRNZQHLVB5F), or grab the latest build for
+[Microsoft Store](https://apps.microsoft.com/detail/9NRNZQHLVB5F), or download the latest build for
 any platform from the [Releases](https://github.com/igorinvest/mango/releases) page.
 
 ### macOS
 
 Unzip it and drag **Mango Streaming Server.app** to your Applications folder.
 
-This build isn't notarized by Apple, so macOS Gatekeeper will warn that it's from an
-"unidentified developer" the first time you open it. This is expected — pick **one** of the
-following:
+This build isn't notarized by Apple, so the first time you open it macOS warns that it's from an
+"unidentified developer". To open it anyway, do **one** of the following:
 
 - Right-click (or Control-click) the app → **Open** → confirm **Open** in the dialog.
 - Or open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next
@@ -71,16 +68,15 @@ You only need to do this once.
 
 ### Windows
 
-The easiest way (and the latest version) is the [Microsoft Store](https://apps.microsoft.com/detail/9NRNZQHLVB5F), which
-installs and updates Mango for you.
+The [Microsoft Store](https://apps.microsoft.com/detail/9NRNZQHLVB5F) version installs and
+updates itself, and has the latest version.
 
 To install from Releases instead, download `MangoStreamingServer.cer` and the `.msix` package
 from the release, then:
 
 1. Right-click `MangoStreamingServer.cer` → **Install Certificate** → **Local Machine** → place it
-   in the **Trusted People** store. This isn't signed by a public certificate authority, so
-   Windows needs to be told to trust it first — the equivalent of the macOS Gatekeeper step above.
-   You only need to do this once.
+   in the **Trusted People** store. The package isn't signed by a public certificate authority,
+   so Windows has to be told to trust it first. You only do this once.
 2. Double-click the `.msix` file → **Install**.
 
 ### Linux
